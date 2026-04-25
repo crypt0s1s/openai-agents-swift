@@ -29,6 +29,7 @@ struct OpenAIResponsesModelTests {
         #expect(body["input"] as? String == "Hello")
         #expect(body["instructions"] as? String == "Be brief.")
         #expect(body["previous_response_id"] as? String == "resp_previous")
+        #expect(body["text"] == nil)
     }
 
     @Test
@@ -146,6 +147,44 @@ struct OpenAIResponsesModelTests {
         #expect(input[1]["type"] as? String == "function_call_output")
         #expect(input[1]["call_id"] as? String == "call_2")
         #expect(input[1]["output"] as? String == "22C")
+    }
+
+    @Test
+    func requestEncodesOutputFormatAsJSONSchemaTextConfig() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            outputFormat: ModelOutputFormat(
+                name: "Answer",
+                description: "Answer schema.",
+                schema: [
+                    "type": .string("object"),
+                    "properties": .object([
+                        "answer": .object(["type": .string("string")]),
+                    ]),
+                    "required": .array([.string("answer")]),
+                    "additionalProperties": .bool(false),
+                ],
+                strict: true
+            )
+        ))
+
+        let request = try #require(transport.requests.first)
+        let body = try requestObject(from: request)
+        let text = try #require(body["text"] as? [String: Any])
+        let format = try #require(text["format"] as? [String: Any])
+        #expect(format["type"] as? String == "json_schema")
+        #expect(format["name"] as? String == "Answer")
+        #expect(format["description"] as? String == "Answer schema.")
+        #expect(format["strict"] as? Bool == true)
+        let schema = try #require(format["schema"] as? [String: Any])
+        #expect(schema["type"] as? String == "object")
+        #expect(schema["additionalProperties"] as? Bool == false)
+        #expect(schema["required"] as? [String] == ["answer"])
     }
 
     @Test

@@ -33,35 +33,59 @@ public enum ModelTool: Sendable, Equatable {
     case function(name: String, description: String?, parameters: JSONSchema, strict: Bool)
 }
 
+public struct ModelOutputFormat: Sendable, Equatable {
+    public let name: String
+    public let description: String?
+    public let schema: JSONSchema
+    public let strict: Bool
+
+    public init(
+        name: String,
+        description: String? = nil,
+        schema: JSONSchema,
+        strict: Bool = true
+    ) {
+        self.name = name
+        self.description = description
+        self.schema = schema
+        self.strict = strict
+    }
+}
+
 public struct ModelRequest: Sendable, Equatable {
     public let systemInstructions: String?
     public let input: ModelInput
     public let previousResponseID: String?
     public let tools: [ModelTool]
+    public let outputFormat: ModelOutputFormat?
 
     public init(
         systemInstructions: String? = nil,
         input: ModelInput,
         previousResponseID: String? = nil,
-        tools: [ModelTool] = []
+        tools: [ModelTool] = [],
+        outputFormat: ModelOutputFormat? = nil
     ) {
         self.systemInstructions = systemInstructions
         self.input = input
         self.previousResponseID = previousResponseID
         self.tools = tools
+        self.outputFormat = outputFormat
     }
 
     public init(
         systemInstructions: String? = nil,
         input: String,
         previousResponseID: String? = nil,
-        tools: [ModelTool] = []
+        tools: [ModelTool] = [],
+        outputFormat: ModelOutputFormat? = nil
     ) {
         self.init(
             systemInstructions: systemInstructions,
             input: .text(input),
             previousResponseID: previousResponseID,
-            tools: tools
+            tools: tools,
+            outputFormat: outputFormat
         )
     }
 }

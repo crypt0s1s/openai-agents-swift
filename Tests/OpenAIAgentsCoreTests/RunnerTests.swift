@@ -23,6 +23,7 @@ struct RunnerTests {
         #expect(requests == [
             ModelRequest(systemInstructions: "Be brief.", input: .text("Hello"), previousResponseID: nil),
         ])
+        #expect(requests.first?.outputFormat == nil)
     }
 
     @Test
@@ -73,6 +74,74 @@ struct RunnerTests {
         ])
         #expect(requests[1].previousResponseID == "resp_1")
         #expect(requests[1].tools.count == 1)
+    }
+
+    @Test
+    func structuredAgentSendsOutputFormatAndReturnsDecodedFinalOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: #"{"answer":"42"}"#),
+        ])
+        let agent = Agent<Void, Answer>(
+            name: "test",
+            model: model,
+            outputSchema: answerOutputSchema
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(agent, input: "Answer?", context: ())
+
+        #expect(result.finalOutput == Answer(answer: "42"))
+        let requests = await model.requests
+        #expect(requests.first?.outputFormat == answerOutputFormat)
+    }
+
+    @Test
+    func toolLoopRunsBeforeStructuredFinalParseAndKeepsOutputFormat() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#)]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: #"{"answer":"sunny"}"#),
+        ])
+        let agent = Agent<Void, Answer>(
+            name: "test",
+            model: model,
+            tools: [weatherTool(output: "sunny")],
+            outputSchema: answerOutputSchema
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(agent, input: "Weather?", context: ())
+
+        #expect(result.finalOutput == Answer(answer: "sunny"))
+        let requests = await model.requests
+        #expect(requests.map(\.outputFormat) == [answerOutputFormat, answerOutputFormat])
+        #expect(requests.map(\.input) == [
+            .text("Weather?"),
+            .functionCallOutputs([FunctionCallOutput(callID: "call_1", output: "sunny")]),
+        ])
+    }
+
+    @Test
+    func invalidStructuredFinalJSONThrowsInvalidFinalOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: #"{"answer":}"#),
+        ])
+        let agent = Agent<Void, Answer>(
+            name: "test",
+            model: model,
+            outputSchema: answerOutputSchema
+        )
+        let runner = Runner()
+
+        do {
+            _ = try await runner.run(agent, input: "Answer?", context: ())
+            Issue.record("Expected invalidFinalOutput")
+        } catch AgentError.invalidFinalOutput(let rawOutput, let message) {
+            #expect(rawOutput == #"{"answer":}"#)
+            #expect(!message.isEmpty)
+        }
     }
 
     @Test
@@ -248,6 +317,35 @@ struct RunnerTests {
         ]
     }
 
+    private var answerSchema: JSONSchema {
+        [
+            "type": .string("object"),
+            "properties": .object([
+                "answer": .object(["type": .string("string")]),
+            ]),
+            "required": .array([.string("answer")]),
+            "additionalProperties": .bool(false),
+        ]
+    }
+
+    private var answerOutputSchema: OutputSchema<Answer> {
+        OutputSchema(
+            name: "Answer",
+            description: "Answer schema.",
+            schema: answerSchema,
+            strict: true
+        )
+    }
+
+    private var answerOutputFormat: ModelOutputFormat {
+        ModelOutputFormat(
+            name: "Answer",
+            description: "Answer schema.",
+            schema: answerSchema,
+            strict: true
+        )
+    }
+
     private func weatherTool(output: String = "weather") -> FunctionTool<Void> {
         FunctionTool<Void>(
             name: "get_weather",
@@ -258,6 +356,10 @@ struct RunnerTests {
             return output
         }
     }
+}
+
+private struct Answer: Decodable, Equatable, Sendable {
+    let answer: String
 }
 
 private actor ToolRecorder {

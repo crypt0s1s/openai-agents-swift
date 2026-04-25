@@ -1,13 +1,13 @@
 public actor Runner {
     public init() {}
 
-    public func run<Context: Sendable>(
-        _ agent: TextAgent<Context>,
+    public func run<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
         input: String,
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil
-    ) async throws -> RunResult<Context, String> {
+    ) async throws -> RunResult<Context, Output> {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
         }
@@ -16,6 +16,7 @@ public actor Runner {
         var rawResponses: [ModelResponse] = []
         var nextInput = ModelInput.text(input)
         var nextPreviousResponseID = previousResponseID
+        let outputFormat = agent.outputSchema?.modelOutputFormat
 
         for turn in 0..<maxTurns {
             let enabledTools = await enabledTools(from: agent.tools, contextWrapper: contextWrapper)
@@ -23,7 +24,8 @@ public actor Runner {
                 systemInstructions: agent.instructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
-                tools: enabledTools.map(modelTool)
+                tools: enabledTools.map(modelTool),
+                outputFormat: outputFormat
             ))
             rawResponses.append(response)
 
@@ -45,10 +47,11 @@ public actor Runner {
             guard let outputText = response.outputText, !outputText.isEmpty else {
                 throw AgentError.missingFinalOutput
             }
+            let finalOutput = try finalOutput(from: outputText, outputSchema: agent.outputSchema)
 
             return RunResult(
                 input: input,
-                finalOutput: outputText,
+                finalOutput: finalOutput,
                 rawResponses: rawResponses,
                 lastResponseID: response.responseID,
                 lastAgent: agent,
@@ -57,6 +60,30 @@ public actor Runner {
         }
 
         throw AgentError.maxTurnsExceeded
+    }
+
+    private func finalOutput<Output: Sendable>(
+        from outputText: String,
+        outputSchema: OutputSchema<Output>?
+    ) throws -> Output {
+        guard let outputSchema else {
+            guard let output = outputText as? Output else {
+                throw AgentError.invalidFinalOutput(
+                    rawOutput: outputText,
+                    message: "Text output could not be returned as \(Output.self)"
+                )
+            }
+            return output
+        }
+
+        do {
+            return try outputSchema.parse(outputText)
+        } catch {
+            throw AgentError.invalidFinalOutput(
+                rawOutput: outputText,
+                message: String(describing: error)
+            )
+        }
     }
 
     private func enabledTools<Context: Sendable>(

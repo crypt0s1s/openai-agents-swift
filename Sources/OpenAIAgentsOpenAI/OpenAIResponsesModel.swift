@@ -16,7 +16,8 @@ public struct OpenAIResponsesModel: Model {
             input: openAIInput(from: request.input),
             instructions: request.systemInstructions,
             previousResponseID: request.previousResponseID,
-            tools: request.tools.map(openAITool)
+            tools: request.tools.map(openAITool),
+            text: openAITextConfig(from: request.outputFormat)
         ))
 
         return ModelResponse(
@@ -50,6 +51,19 @@ public struct OpenAIResponsesModel: Model {
                 strict: strict
             ))
         }
+    }
+
+    private func openAITextConfig(from outputFormat: ModelOutputFormat?) -> OpenAIResponseTextConfig? {
+        guard let outputFormat else {
+            return nil
+        }
+
+        return OpenAIResponseTextConfig(format: .jsonSchema(
+            name: outputFormat.name,
+            schema: openAIJSONSchema(from: outputFormat.schema),
+            description: outputFormat.description,
+            strict: outputFormat.strict
+        ))
     }
 
     private func openAIJSONSchema(from schema: JSONSchema) -> OpenAIJSONSchema {
