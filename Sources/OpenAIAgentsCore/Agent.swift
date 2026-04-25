@@ -15,7 +15,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public let modelSettings: ModelSettings?
     public let resetToolChoice: Bool
     public let toolUseBehavior: ToolUseBehavior
-    public let tools: [FunctionTool<Context>]
+    public let tools: [AgentTool<Context>]
     public let handoffDescription: String?
     public let handoffs: [Handoff<Context, Output>]
     public let outputSchema: OutputSchema<Output>?
@@ -30,7 +30,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
         toolUseBehavior: ToolUseBehavior = .runLLMAgain,
-        tools: [FunctionTool<Context>] = [],
+        tools: [AgentTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
@@ -65,7 +65,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
         toolUseBehavior: ToolUseBehavior = .runLLMAgain,
-        tools: [FunctionTool<Context>] = [],
+        tools: [AgentTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
@@ -88,6 +88,144 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.outputGuardrails = outputGuardrails
         self.hooks = hooks
         self.outputSchema = outputSchema
+    }
+}
+
+public extension Agent {
+    @_disfavoredOverload
+    init(
+        name: String,
+        instructions: String? = nil,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
+        outputSchema: OutputSchema<Output>
+    ) {
+        self.init(
+            name: name,
+            instructions: instructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: tools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks,
+            outputSchema: outputSchema
+        )
+    }
+
+    @_disfavoredOverload
+    init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, Output>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
+        outputSchema: OutputSchema<Output>
+    ) {
+        self.init(
+            name: name,
+            dynamicInstructions: dynamicInstructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: tools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks,
+            outputSchema: outputSchema
+        )
+    }
+
+    init(
+        name: String,
+        instructions: String? = nil,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        functionTools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
+        outputSchema: OutputSchema<Output>
+    ) {
+        self.init(
+            name: name,
+            instructions: instructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: functionTools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks,
+            outputSchema: outputSchema
+        )
+    }
+
+    init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, Output>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        functionTools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
+        outputSchema: OutputSchema<Output>
+    ) {
+        self.init(
+            name: name,
+            dynamicInstructions: dynamicInstructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: functionTools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks,
+            outputSchema: outputSchema
+        )
     }
 }
 
@@ -118,6 +256,7 @@ internal struct AgentInstructions<Context: Sendable, Output: Sendable>: Sendable
 public typealias TextAgent<Context: Sendable> = Agent<Context, String>
 
 public extension Agent where Output == String {
+    @_disfavoredOverload
     init(
         name: String,
         instructions: String? = nil,
@@ -125,7 +264,134 @@ public extension Agent where Output == String {
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
         toolUseBehavior: ToolUseBehavior = .runLLMAgain,
-        tools: [FunctionTool<Context>] = [],
+        tools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
+    ) {
+        self.init(
+            name: name,
+            instructions: instructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: tools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
+    @_disfavoredOverload
+    init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, String>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
+    ) {
+        self.init(
+            name: name,
+            dynamicInstructions: dynamicInstructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: tools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
+    init(
+        name: String,
+        instructions: String? = nil,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        functionTools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
+    ) {
+        self.init(
+            name: name,
+            instructions: instructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: functionTools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
+    init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, String>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        functionTools: [FunctionTool<Context>],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
+    ) {
+        self.init(
+            name: name,
+            dynamicInstructions: dynamicInstructions,
+            model: model,
+            modelSettings: modelSettings,
+            resetToolChoice: resetToolChoice,
+            toolUseBehavior: toolUseBehavior,
+            tools: functionTools.map(AgentTool.function),
+            handoffDescription: handoffDescription,
+            handoffs: handoffs,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
+    init(
+        name: String,
+        instructions: String? = nil,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [AgentTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
         inputGuardrails: [InputGuardrail<Context, String>] = [],
@@ -159,7 +425,7 @@ public extension Agent where Output == String {
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
         toolUseBehavior: ToolUseBehavior = .runLLMAgain,
-        tools: [FunctionTool<Context>] = [],
+        tools: [AgentTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
         inputGuardrails: [InputGuardrail<Context, String>] = [],

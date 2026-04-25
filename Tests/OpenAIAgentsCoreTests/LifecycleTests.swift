@@ -85,7 +85,7 @@ struct LifecycleTests {
                 await recorder.append("agent.toolEnd")
             }
         )
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool], hooks: agentHooks)
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool], hooks: agentHooks)
 
         let result = try await Runner().run(agent, input: "Use tool", context: (), hooks: hooks)
 
@@ -122,7 +122,7 @@ struct LifecycleTests {
             onToolStart: { _, _, _, _ in await recorder.append("run.toolStart") },
             onToolEnd: { _, _, _, _, _ in await recorder.append("run.toolEnd") }
         )
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         let result = try await Runner().run(agent, input: "Use tool", context: (), hooks: hooks)
 
@@ -286,7 +286,7 @@ struct LifecycleTests {
         handoffs: [Handoff<Void, String>] = [],
         hooks: RunHooks<Void, String>
     ) async throws {
-        let agent = TextAgent<Void>(name: "test", model: model, tools: agentTools, handoffs: handoffs)
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: agentTools, handoffs: handoffs)
         do {
             _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
             Issue.record("Expected lifecycle hook failure")

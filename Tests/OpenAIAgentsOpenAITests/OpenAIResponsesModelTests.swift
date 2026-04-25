@@ -209,6 +209,63 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesFileSearchToolAndInclude() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [
+                .fileSearch(FileSearchTool(
+                    vectorStoreIDs: ["vs_123"],
+                    maxNumResults: 12,
+                    includeSearchResults: true
+                )),
+            ],
+            include: [.fileSearchResults]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "file_search")
+        #expect(tool["vector_store_ids"] as? [String] == ["vs_123"])
+        #expect(tool["max_num_results"] as? Int == 12)
+        #expect(body["include"] as? [String] == ["file_search_call.results"])
+    }
+
+    @Test
+    func requestEncodesFunctionAndFileSearchToolsTogether() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [
+                .function(
+                    name: "get_weather",
+                    description: "Gets weather.",
+                    parameters: ["type": .string("object")],
+                    strict: true
+                ),
+                .fileSearch(FileSearchTool(vectorStoreIDs: ["vs_123"])),
+            ]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        #expect(tools.count == 2)
+        #expect(tools[0]["type"] as? String == "function")
+        #expect(tools[0]["name"] as? String == "get_weather")
+        #expect(tools[1]["type"] as? String == "file_search")
+        #expect(tools[1]["vector_store_ids"] as? [String] == ["vs_123"])
+    }
+
+    @Test
     func requestEncodesFunctionCallOutputsAndPreviousResponseID() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))

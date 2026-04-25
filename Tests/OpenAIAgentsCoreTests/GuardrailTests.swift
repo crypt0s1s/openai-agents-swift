@@ -73,7 +73,7 @@ struct GuardrailTests {
         let agent = TextAgent<Void>(
             name: "Agent",
             model: model,
-            tools: [tool],
+            functionTools: [tool],
             inputGuardrails: [guardrail]
         )
         let runner = Runner()

@@ -103,6 +103,31 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunSendsFileSearchToolAndRequestedIncludeToModel() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done")),
+        ])
+        let fileSearch = FileSearchTool(
+            vectorStoreIDs: ["vs_123"],
+            maxNumResults: 8,
+            includeSearchResults: true
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.fileSearch(fileSearch)]
+        )
+
+        let stream = await Runner().runStreamed(agent, input: "Search docs", context: ())
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.fileSearch(fileSearch)])
+        #expect(requests.first?.include == [.fileSearchResults])
+    }
+
+    @Test
     func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
@@ -117,7 +142,7 @@ struct RunnerStreamTests {
         let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
             "sunny"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), conversationID: "conv_123")
         _ = try await collect(stream)
@@ -254,7 +279,7 @@ struct RunnerStreamTests {
         let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
             "sunny"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: ())
 
         let events = try await collect(stream)
@@ -293,7 +318,7 @@ struct RunnerStreamTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [tool]
+            functionTools: [tool]
         )
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), maxTurns: 1)
 
@@ -344,7 +369,7 @@ struct RunnerStreamTests {
         let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
             "sunny"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: ())
 
         _ = try await collect(stream)
@@ -376,7 +401,7 @@ struct RunnerStreamTests {
             name: "test",
             model: model,
             modelSettings: ModelSettings(toolChoice: .required),
-            tools: [
+            functionTools: [
                 FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
                     "sunny"
                 },
@@ -410,8 +435,8 @@ struct RunnerStreamTests {
         let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
             "sunny"
         }
-        let streamedAgent = TextAgent<Void>(name: "test", model: streamedModel, tools: [tool])
-        let nonStreamedAgent = TextAgent<Void>(name: "test", model: nonStreamedModel, tools: [tool])
+        let streamedAgent = TextAgent<Void>(name: "test", model: streamedModel, functionTools: [tool])
+        let nonStreamedAgent = TextAgent<Void>(name: "test", model: nonStreamedModel, functionTools: [tool])
         let runner = Runner()
 
         let stream = await runner.runStreamed(streamedAgent, input: "Weather?", context: ())
@@ -523,7 +548,7 @@ struct RunnerStreamTests {
         let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
             "unused"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), maxTurns: 1)
 
         await #expect(throws: AgentError.maxTurnsExceeded) {
@@ -585,7 +610,7 @@ struct RunnerStreamTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [tool]
+            functionTools: [tool]
         )
         let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), session: session)
 

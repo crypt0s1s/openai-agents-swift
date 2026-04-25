@@ -216,7 +216,7 @@ struct TracingTests {
         let agent = Agent<Void, Int>(
             name: "source",
             model: model,
-            tools: [tool, disabledTool],
+            functionTools: [tool, disabledTool],
             handoffs: [Handoff(agent: target)],
             outputSchema: OutputSchema(name: "integer", schema: emptyStrictObjectSchema) { _ in 1 }
         )
@@ -249,7 +249,7 @@ struct TracingTests {
         let agent = Agent<Void, Int>(
             name: "source",
             model: model,
-            tools: [tool],
+            functionTools: [tool],
             handoffs: [Handoff(agent: target)],
             outputSchema: OutputSchema(name: "integer", schema: emptyStrictObjectSchema) { _ in 1 }
         )
@@ -275,7 +275,7 @@ struct TracingTests {
             ModelResponse(outputText: "done"),
         ])
         let tool = FunctionTool<Void>(name: "lookup", parameters: emptyStrictObjectSchema) { _, _ in "secret-output" }
-        let agent = TextAgent<Void>(name: "test", model: redactedModel, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: redactedModel, functionTools: [tool])
 
         _ = try await Runner(tracing: TracingConfiguration(isEnabled: true, processors: [redactedProcessor]))
             .run(agent, input: "Hi", context: ())
@@ -294,7 +294,7 @@ struct TracingTests {
             ModelResponse(functionCalls: [FunctionCall(callID: "call_1", name: "lookup", arguments: #"{"q":"secret"}"#)]),
             ModelResponse(outputText: "done"),
         ])
-        let sensitiveAgent = TextAgent<Void>(name: "test", model: sensitiveModel, tools: [tool])
+        let sensitiveAgent = TextAgent<Void>(name: "test", model: sensitiveModel, functionTools: [tool])
 
         _ = try await Runner(tracing: TracingConfiguration(
             isEnabled: true,
@@ -324,7 +324,7 @@ struct TracingTests {
             .completed(ModelResponse(outputText: "done")),
         ])
         let tool = FunctionTool<Void>(name: "lookup", parameters: emptyStrictObjectSchema) { _, _ in "ok" }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         let stream = await Runner(tracing: TracingConfiguration(isEnabled: true, processors: [processor]))
             .runStreamed(agent, input: "Hi", context: ())
@@ -426,7 +426,7 @@ struct TracingTests {
         let tool = FunctionTool<Void>(name: "boom", parameters: emptyStrictObjectSchema) { _, _ in
             throw ToolFailure()
         }
-        let toolAgent = TextAgent<Void>(name: "test", model: toolModel, tools: [tool])
+        let toolAgent = TextAgent<Void>(name: "test", model: toolModel, functionTools: [tool])
 
         await #expect(throws: AgentError.self) {
             _ = try await Runner(tracing: TracingConfiguration(isEnabled: true, processors: [toolProcessor]))

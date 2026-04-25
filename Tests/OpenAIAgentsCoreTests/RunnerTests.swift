@@ -75,7 +75,7 @@ struct RunnerTests {
             ),
             ModelResponse(responseID: "resp_2", outputText: "Done"),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool(output: "sunny")])
 
         _ = try await Runner().run(agent, input: "Weather?", context: (), conversationID: "conv_123")
 
@@ -144,7 +144,7 @@ struct RunnerTests {
                 return instruction
             },
             model: model,
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -280,7 +280,7 @@ struct RunnerTests {
             await recorder.record(context.usage)
             return "ok"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         let result = try await Runner().run(agent, input: "Use tool", context: ())
 
@@ -348,7 +348,7 @@ struct RunnerTests {
         let agent = TextAgent<Void>(
             name: "test",
             model: model,
-            tools: [weatherTool()]
+            functionTools: [weatherTool()]
         )
         let runner = Runner()
 
@@ -362,6 +362,101 @@ struct RunnerTests {
                 parameters: objectSchema,
                 strict: true
             ),
+        ])
+    }
+
+    @Test
+    func runnerSendsFileSearchToolAndRequestedIncludeToModel() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let fileSearch = FileSearchTool(
+            vectorStoreIDs: ["vs_123"],
+            maxNumResults: 8,
+            includeSearchResults: true
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.fileSearch(fileSearch)]
+        )
+
+        _ = try await Runner().run(agent, input: "Search docs", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.fileSearch(fileSearch)])
+        #expect(requests.first?.include == [.fileSearchResults])
+    }
+
+    @Test
+    func runnerOmitsFileSearchIncludeWhenResultsAreNotRequested() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.fileSearch(FileSearchTool(vectorStoreIDs: ["vs_123"]))]
+        )
+
+        _ = try await Runner().run(agent, input: "Search docs", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
+    func disabledFunctionToolsAreFilteredWhileFileSearchRemainsInRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let disabledTool = FunctionTool<Void>(
+            name: "disabled",
+            parameters: objectSchema,
+            isEnabled: false
+        ) { _, _ in
+            Issue.record("Disabled function tool should not be invoked.")
+            return "unexpected"
+        }
+        let fileSearch = FileSearchTool(vectorStoreIDs: ["vs_123"])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [
+                .function(disabledTool),
+                .fileSearch(fileSearch),
+            ]
+        )
+
+        _ = try await Runner().run(agent, input: "Search docs", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.fileSearch(fileSearch)])
+    }
+
+    @Test
+    func fileSearchDoesNotTriggerFunctionToolUseBehaviorOrGuardrails() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [.fileSearch(FileSearchTool(vectorStoreIDs: ["vs_123"]))]
+        )
+
+        let result = try await Runner().run(agent, input: "Search docs", context: ())
+
+        #expect(result.finalOutput == "Done")
+        #expect(result.toolInputGuardrailResults.isEmpty)
+        #expect(result.toolOutputGuardrailResults.isEmpty)
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_123"
+            )),
         ])
     }
 
@@ -444,7 +539,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             modelSettings: ModelSettings(toolChoice: .required),
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -466,7 +561,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             modelSettings: ModelSettings(toolChoice: .function(name: "get_weather")),
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -489,7 +584,7 @@ struct RunnerTests {
             model: model,
             modelSettings: ModelSettings(toolChoice: .required),
             resetToolChoice: false,
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -511,7 +606,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             modelSettings: ModelSettings(toolChoice: ModelToolChoice.none),
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -533,7 +628,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             modelSettings: ModelSettings(toolChoice: .auto),
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: ())
@@ -554,7 +649,7 @@ struct RunnerTests {
         let agent = TextAgent<Void>(
             name: "test",
             model: model,
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
         let runSettings = ModelSettings(temperature: 0.4, toolChoice: .required)
 
@@ -577,7 +672,7 @@ struct RunnerTests {
             ),
             ModelResponse(responseID: "resp_2", outputText: "It is sunny."),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool(output: "sunny")])
         let runner = Runner()
 
         let result = try await runner.run(agent, input: "Weather?", context: ())
@@ -672,7 +767,7 @@ struct RunnerTests {
         let agent = Agent<Void, Answer>(
             name: "test",
             model: model,
-            tools: [weatherTool(output: "sunny")],
+            functionTools: [weatherTool(output: "sunny")],
             outputSchema: answerOutputSchema
         )
         let runner = Runner()
@@ -737,7 +832,7 @@ struct RunnerTests {
             await recorder.append("second")
             return "two"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [first, second])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [first, second])
         let runner = Runner()
 
         let result = try await runner.run(agent, input: "Run both", context: ())
@@ -789,7 +884,7 @@ struct RunnerTests {
             ),
             ModelResponse(outputText: "It is sunny."),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool(output: "sunny")])
         let runner = Runner()
 
         let result = try await runner.run(agent, input: "Weather?", context: ())
@@ -824,7 +919,7 @@ struct RunnerTests {
         ) { _, _ in
             "unused"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let runner = Runner()
 
         await #expect(throws: AgentError.unknownTool(name: "disabled")) {
@@ -843,7 +938,7 @@ struct RunnerTests {
                 functionCalls: [FunctionCall(callID: "call_1", name: "missing", arguments: "{}")]
             ),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool()])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool()])
         let runner = Runner()
 
         await #expect(throws: AgentError.unknownTool(name: "missing")) {
@@ -859,7 +954,7 @@ struct RunnerTests {
                 functionCalls: [FunctionCall(callID: nil, name: "get_weather", arguments: "{}")]
             ),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool()])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool()])
         let runner = Runner()
 
         await #expect(throws: AgentError.malformedFunctionCall) {
@@ -878,7 +973,7 @@ struct RunnerTests {
         let tool = FunctionTool<Void>(name: "fail", parameters: objectSchema) { _, _ in
             throw TestToolError()
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let runner = Runner()
 
         await #expect(throws: AgentError.toolInvocationFailed(name: "fail")) {
@@ -929,7 +1024,7 @@ struct RunnerTests {
             await recorder.append("invoked")
             return "weather"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         let runner = Runner()
 
         await #expect(throws: AgentError.maxTurnsExceeded) {
@@ -953,7 +1048,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         let result = try await Runner().run(agent, input: "Weather?", context: (), maxTurns: 1)
@@ -1003,7 +1098,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [first, second]
+            functionTools: [first, second]
         )
 
         let result = try await Runner().run(agent, input: "Use tools", context: ())
@@ -1035,7 +1130,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopAtToolNames(["target"]),
-            tools: [first, target]
+            functionTools: [first, target]
         )
 
         let result = try await Runner().run(agent, input: "Use tools", context: ())
@@ -1058,7 +1153,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopAtToolNames(["target"]),
-            tools: [other]
+            functionTools: [other]
         )
 
         let result = try await Runner().run(agent, input: "Use tool", context: ())
@@ -1083,7 +1178,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [tool],
+            functionTools: [tool],
             outputSchema: answerOutputSchema
         )
 
@@ -1108,7 +1203,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [weatherTool(output: "blocked")],
+            functionTools: [weatherTool(output: "blocked")],
             outputGuardrails: [guardrail]
         )
 
@@ -1152,7 +1247,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [tool]
+            functionTools: [tool]
         )
 
         let result = try await Runner().run(agent, input: "Lookup", context: (), hooks: hooks)
@@ -1350,7 +1445,7 @@ struct RunnerTests {
             name: "Target",
             instructions: "Target instructions.",
             model: targetModel,
-            tools: [weatherTool(output: "target weather")],
+            functionTools: [weatherTool(output: "target weather")],
             outputSchema: answerOutputSchema
         )
         let source = Agent<Void, Answer>(
@@ -1399,7 +1494,7 @@ struct RunnerTests {
             name: "Source",
             model: sourceModel,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [weatherTool(output: "tool answer")],
+            functionTools: [weatherTool(output: "tool answer")],
             handoffs: [Handoff(agent: target)]
         )
 
@@ -1610,7 +1705,7 @@ struct RunnerTests {
         let source = TextAgent<Void>(
             name: "Source",
             model: sourceModel,
-            tools: [weatherTool(output: "sunny")],
+            functionTools: [weatherTool(output: "sunny")],
             handoffs: [Handoff(agent: target)]
         )
         let runner = Runner()
@@ -1810,7 +1905,7 @@ struct RunnerTests {
             ),
             ModelResponse(responseID: "resp_2", outputText: "Done"),
         ])
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [weatherTool(output: "sunny")])
 
         _ = try await Runner().run(agent, input: "Weather?", context: (), session: session)
 
@@ -1915,7 +2010,7 @@ struct RunnerTests {
             name: "test",
             model: model,
             toolUseBehavior: .stopOnFirstTool,
-            tools: [weatherTool(output: "sunny")]
+            functionTools: [weatherTool(output: "sunny")]
         )
 
         _ = try await Runner().run(agent, input: "Weather?", context: (), session: session)
@@ -1955,7 +2050,7 @@ struct RunnerTests {
         }
         await #expect(throws: AgentError.toolInvocationFailed(name: "fail")) {
             _ = try await Runner().run(
-                TextAgent<Void>(name: "test", model: toolFailureModel, tools: [failingTool]),
+                TextAgent<Void>(name: "test", model: toolFailureModel, functionTools: [failingTool]),
                 input: "Use tool",
                 context: (),
                 session: toolFailureSession

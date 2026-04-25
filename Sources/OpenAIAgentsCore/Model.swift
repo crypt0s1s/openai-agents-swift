@@ -65,6 +65,11 @@ public struct FunctionCallOutput: Sendable, Equatable {
 
 public enum ModelTool: Sendable, Equatable {
     case function(name: String, description: String?, parameters: JSONSchema, strict: Bool)
+    case fileSearch(FileSearchTool)
+}
+
+public enum ModelRequestInclude: Sendable, Equatable {
+    case fileSearchResults
 }
 
 public struct ModelOutputFormat: Sendable, Equatable {
@@ -92,6 +97,7 @@ public struct ModelRequest: Sendable, Equatable {
     public let previousResponseID: String?
     public let conversationID: String?
     public let tools: [ModelTool]
+    public let include: [ModelRequestInclude]
     public let outputFormat: ModelOutputFormat?
     public let modelSettings: ModelSettings
 
@@ -101,6 +107,7 @@ public struct ModelRequest: Sendable, Equatable {
         previousResponseID: String? = nil,
         conversationID: String? = nil,
         tools: [ModelTool] = [],
+        include: [ModelRequestInclude] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
     ) {
@@ -109,6 +116,7 @@ public struct ModelRequest: Sendable, Equatable {
         self.previousResponseID = previousResponseID
         self.conversationID = conversationID
         self.tools = tools
+        self.include = include
         self.outputFormat = outputFormat
         self.modelSettings = modelSettings
     }
@@ -119,6 +127,7 @@ public struct ModelRequest: Sendable, Equatable {
         previousResponseID: String? = nil,
         conversationID: String? = nil,
         tools: [ModelTool] = [],
+        include: [ModelRequestInclude] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
     ) {
@@ -128,6 +137,7 @@ public struct ModelRequest: Sendable, Equatable {
             previousResponseID: previousResponseID,
             conversationID: conversationID,
             tools: tools,
+            include: include,
             outputFormat: outputFormat,
             modelSettings: modelSettings
         )

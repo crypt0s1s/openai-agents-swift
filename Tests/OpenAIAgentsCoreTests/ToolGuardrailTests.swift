@@ -52,7 +52,7 @@ struct ToolGuardrailTests {
             return "unused"
         }
         let result = try await Runner().run(
-            TextAgent<Void>(name: "test", model: model, tools: [tool]),
+            TextAgent<Void>(name: "test", model: model, functionTools: [tool]),
             input: "go",
             context: ()
         )
@@ -94,7 +94,7 @@ struct ToolGuardrailTests {
             await recorder.append("invoke")
             return "unused"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         do {
             _ = try await Runner().run(agent, input: "go", context: ())
@@ -169,7 +169,7 @@ struct ToolGuardrailTests {
             await recorder.append("invoke")
             return "raw"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         do {
             _ = try await Runner().run(agent, input: "go", context: ())
@@ -223,7 +223,7 @@ struct ToolGuardrailTests {
         ) { _, _ in
             "unused"
         }
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
 
         do {
             _ = try await Runner().run(agent, input: "go", context: ())
@@ -254,7 +254,7 @@ struct ToolGuardrailTests {
             "unused"
         }
         let stream = await Runner().runStreamed(
-            TextAgent<Void>(name: "test", model: model, tools: [tool]),
+            TextAgent<Void>(name: "test", model: model, functionTools: [tool]),
             input: "go",
             context: ()
         )
@@ -283,7 +283,7 @@ struct ToolGuardrailTests {
             "raw"
         }
         let stream = await Runner().runStreamed(
-            TextAgent<Void>(name: "test", model: model, tools: [tool]),
+            TextAgent<Void>(name: "test", model: model, functionTools: [tool]),
             input: "go",
             context: ()
         )
@@ -326,7 +326,7 @@ struct ToolGuardrailTests {
         ) { _, _ in
             "raw"
         }
-        let agent = TextAgent<Void>(name: "test", model: tripwireModel, tools: [tripwireTool])
+        let agent = TextAgent<Void>(name: "test", model: tripwireModel, functionTools: [tripwireTool])
         do {
             _ = try await Runner().run(agent, input: "go", context: (), session: tripwireSession)
             Issue.record("Expected tool output guardrail tripwire")
@@ -336,7 +336,7 @@ struct ToolGuardrailTests {
 
     private func runToolLoop(tool: FunctionTool<Void>, session: MemorySession? = nil) async throws -> RunResult<Void, String> {
         let model = toolLoopModel()
-        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let agent = TextAgent<Void>(name: "test", model: model, functionTools: [tool])
         return try await Runner().run(agent, input: "go", context: (), session: session)
     }
 

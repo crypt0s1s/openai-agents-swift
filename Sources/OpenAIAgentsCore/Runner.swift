@@ -319,7 +319,9 @@ public actor Runner {
             let runItemAgent = RunItemAgent(name: currentAgent.name)
             let currentTurnInputItems = normalizedInputItems(from: nextInput)
             try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
-            let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
+            let functionTools = functionTools(from: currentAgent.tools)
+            let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
+            let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
                 currentAgent: currentAgent,
@@ -360,7 +362,10 @@ public actor Runner {
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 conversationID: conversationID,
-                tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
+                tools: enabledTools.map(modelTool)
+                    + hostedFileSearchTools.map(modelTool)
+                    + enabledHandoffs.map(modelTool),
+                include: modelRequestInclude(from: hostedFileSearchTools),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
             )
@@ -669,7 +674,9 @@ public actor Runner {
             let runItemAgent = RunItemAgent(name: currentAgent.name)
             let currentTurnInputItems = normalizedInputItems(from: nextInput)
             try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
-            let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
+            let functionTools = functionTools(from: currentAgent.tools)
+            let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
+            let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
                 currentAgent: currentAgent,
@@ -710,7 +717,10 @@ public actor Runner {
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 conversationID: conversationID,
-                tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
+                tools: enabledTools.map(modelTool)
+                    + hostedFileSearchTools.map(modelTool)
+                    + enabledHandoffs.map(modelTool),
+                include: modelRequestInclude(from: hostedFileSearchTools),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
             )
@@ -1057,6 +1067,28 @@ public actor Runner {
         return enabled
     }
 
+    private func functionTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [FunctionTool<Context>] {
+        tools.compactMap { tool in
+            guard case let .function(functionTool) = tool else {
+                return nil
+            }
+            return functionTool
+        }
+    }
+
+    private func fileSearchTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [FileSearchTool] {
+        tools.compactMap { tool in
+            guard case let .fileSearch(fileSearchTool) = tool else {
+                return nil
+            }
+            return fileSearchTool
+        }
+    }
+
+    private func modelRequestInclude(from fileSearchTools: [FileSearchTool]) -> [ModelRequestInclude] {
+        fileSearchTools.contains { $0.includeSearchResults } ? [.fileSearchResults] : []
+    }
+
     private func effectiveModelSettings<Context: Sendable, Output: Sendable>(
         for agent: Agent<Context, Output>,
         overriding runModelSettings: ModelSettings?,
@@ -1082,6 +1114,10 @@ public actor Runner {
             parameters: tool.parameters,
             strict: tool.strict
         )
+    }
+
+    private func modelTool(_ tool: FileSearchTool) -> ModelTool {
+        .fileSearch(tool)
     }
 
     private func enabledHandoffs<Context: Sendable, Output: Sendable>(

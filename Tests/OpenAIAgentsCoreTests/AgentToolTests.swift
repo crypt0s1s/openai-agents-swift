@@ -6,6 +6,29 @@ import Testing
 @Suite
 struct AgentToolTests {
     @Test
+    func emptyToolsLiteralUsesHostedCapableInitializer() {
+        let agent = TextAgent<Void>(name: "test", model: FakeModel(), tools: [])
+
+        #expect(agent.tools.isEmpty)
+    }
+
+    @Test
+    func sameLabelFunctionToolArrayLiteralCompiles() {
+        let tool = compatibilityTool()
+        let agent = TextAgent<Void>(name: "test", model: FakeModel(), tools: [tool])
+
+        #expect(agent.tools.count == 1)
+    }
+
+    @Test
+    func sameLabelTypedFunctionToolArrayCompiles() {
+        let tools: [FunctionTool<Void>] = [compatibilityTool()]
+        let agent = TextAgent<Void>(name: "test", model: FakeModel(), tools: tools)
+
+        #expect(agent.tools.count == 1)
+    }
+
+    @Test
     func metadataUsesDerivedNameRequiredDescriptionAndStrictSchema() async throws {
         let agent = TextAgent<Void>(name: "Research Agent!", model: FakeModel())
 
@@ -71,7 +94,7 @@ struct AgentToolTests {
         let parent = TextAgent<Void>(
             name: "Parent",
             model: parentModel,
-            tools: [try child.asTool(description: "Run the child agent.")]
+            functionTools: [try child.asTool(description: "Run the child agent.")]
         )
 
         let result = try await Runner().run(parent, input: "parent prompt", context: ())
@@ -129,7 +152,7 @@ struct AgentToolTests {
         let parent = TextAgent<Void>(
             name: "Parent",
             model: model,
-            tools: [
+            functionTools: [
                 try child.asTool(
                     description: "Disabled child.",
                     isEnabled: { _ in false }
@@ -218,3 +241,12 @@ private let agentToolSchema: JSONSchema = [
     ]),
     "additionalProperties": .bool(false),
 ]
+
+private func compatibilityTool() -> FunctionTool<Void> {
+    FunctionTool<Void>(
+        name: "compatibility_tool",
+        parameters: ["type": .string("object")]
+    ) { _, _ in
+        "ok"
+    }
+}

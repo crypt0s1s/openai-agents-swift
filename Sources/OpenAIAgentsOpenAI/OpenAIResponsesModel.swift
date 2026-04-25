@@ -58,6 +58,7 @@ public struct OpenAIResponsesModel: Model {
             previousResponseID: request.conversationID == nil ? request.previousResponseID : nil,
             conversation: request.conversationID,
             tools: request.tools.map(openAITool),
+            include: request.include.map(openAIInclude),
             toolChoice: openAIToolChoice(from: request.modelSettings.toolChoice),
             text: openAITextConfig(from: request.outputFormat),
             maxOutputTokens: request.modelSettings.maxTokens,
@@ -111,6 +112,18 @@ public struct OpenAIResponsesModel: Model {
                 description: description,
                 strict: strict
             ))
+        case let .fileSearch(tool):
+            .fileSearch(OpenAIResponseFileSearchTool(
+                vectorStoreIDs: tool.vectorStoreIDs,
+                maxNumResults: tool.maxNumResults.map(Int64.init)
+            ))
+        }
+    }
+
+    private func openAIInclude(from include: ModelRequestInclude) -> OpenAIResponseIncludable {
+        switch include {
+        case .fileSearchResults:
+            .fileSearchCallResults
         }
     }
 
