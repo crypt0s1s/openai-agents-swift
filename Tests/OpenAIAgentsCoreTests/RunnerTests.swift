@@ -380,6 +380,343 @@ struct RunnerTests {
         #expect(await recorder.values.isEmpty)
     }
 
+    @Test
+    func enabledHandoffSerializesAsFunctionToolWithDefaults() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Done"),
+        ])
+        let target = TextAgent<Void>(
+            name: "Spanish Agent",
+            model: model,
+            handoffDescription: "Use for Spanish language requests."
+        )
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: model,
+            handoffs: [Handoff(agent: target)]
+        )
+        let runner = Runner()
+
+        _ = try await runner.run(source, input: "Hola", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [
+            .function(
+                name: "transfer_to_spanish_agent",
+                description: "Handoff to the Spanish Agent agent to handle the request. Use for Spanish language requests.",
+                parameters: emptyStrictObjectSchema,
+                strict: true
+            ),
+        ])
+    }
+
+    @Test
+    func disabledHandoffIsNotAdvertisedAndReturnedCallIsUnknownTool() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: model)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: model,
+            handoffs: [Handoff(agent: target, isEnabled: false)]
+        )
+        let runner = Runner()
+
+        await #expect(throws: AgentError.unknownTool(name: "transfer_to_target")) {
+            _ = try await runner.run(source, input: "Transfer", context: ())
+        }
+        let requests = await model.requests
+        #expect(requests.count == 1)
+        #expect(requests[0].tools.isEmpty)
+    }
+
+    @Test
+    func singleHandoffSwitchesToTargetAndEmitsDeterministicOutput() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target)]
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(source, input: "Transfer", context: ())
+
+        #expect(result.finalOutput == "Target answer")
+        #expect(result.lastAgent.name == "Target")
+        #expect(result.newItems == [
+            .handoffCall(HandoffCallItem(
+                agent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "Target"),
+                callID: "call_1",
+                name: "transfer_to_target",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .handoffOutput(HandoffOutputItem(
+                sourceAgent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "Target"),
+                callID: "call_1",
+                output: #"{"assistant":"Target"}"#
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "Target"),
+                text: "Target answer",
+                responseID: "resp_2"
+            )),
+        ])
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.map(\.input) == [
+            .functionCallOutputs([FunctionCallOutput(callID: "call_1", output: #"{"assistant":"Target"}"#)]),
+        ])
+        #expect(targetRequests.first?.previousResponseID == "resp_1")
+    }
+
+    @Test
+    func handoffOutputEscapesTargetAgentNameAsJSONString() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let target = TextAgent<Void>(name: #"Target "Quoted"\Name"#, model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target, toolName: "transfer")]
+        )
+        let runner = Runner()
+
+        _ = try await runner.run(source, input: "Transfer", context: ())
+
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.first?.input == .functionCallOutputs([
+            FunctionCallOutput(callID: "call_1", output: #"{"assistant":"Target \"Quoted\"\\Name"}"#),
+        ]))
+    }
+
+    @Test
+    func targetTurnUsesTargetInstructionsModelToolsAndOutputSchema() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: #"{"answer":"target"}"#),
+        ])
+        let target = Agent<Void, Answer>(
+            name: "Target",
+            instructions: "Target instructions.",
+            model: targetModel,
+            tools: [weatherTool(output: "target weather")],
+            outputSchema: answerOutputSchema
+        )
+        let source = Agent<Void, Answer>(
+            name: "Source",
+            instructions: "Source instructions.",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target)],
+            outputSchema: answerOutputSchema
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(source, input: "Transfer", context: ())
+
+        #expect(result.finalOutput == Answer(answer: "target"))
+        #expect(result.lastAgent.name == "Target")
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.count == 1)
+        #expect(targetRequests[0].systemInstructions == "Target instructions.")
+        #expect(targetRequests[0].tools == [
+            .function(
+                name: "get_weather",
+                description: "Gets weather.",
+                parameters: objectSchema,
+                strict: true
+            ),
+        ])
+        #expect(targetRequests[0].outputFormat == answerOutputFormat)
+    }
+
+    @Test
+    func multipleHandoffsAcceptsFirstAndBalancesIgnoredCalls() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [
+                    FunctionCall(callID: "call_1", name: "transfer_to_first", arguments: "{}"),
+                    FunctionCall(callID: "call_2", name: "transfer_to_second", arguments: "{}"),
+                ]
+            ),
+        ])
+        let firstModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "First answer"),
+        ])
+        let secondModel = FakeModel()
+        let first = TextAgent<Void>(name: "First", model: firstModel)
+        let second = TextAgent<Void>(name: "Second", model: secondModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: first), Handoff(agent: second)]
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(source, input: "Transfer", context: ())
+
+        #expect(result.lastAgent.name == "First")
+        #expect(result.newItems == [
+            .handoffCall(HandoffCallItem(
+                agent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "First"),
+                callID: "call_1",
+                name: "transfer_to_first",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .handoffCall(HandoffCallItem(
+                agent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "Second"),
+                callID: "call_2",
+                name: "transfer_to_second",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .handoffOutput(HandoffOutputItem(
+                sourceAgent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "First"),
+                callID: "call_1",
+                output: #"{"assistant":"First"}"#
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "First"),
+                text: "First answer",
+                responseID: "resp_2"
+            )),
+        ])
+        let firstRequests = await firstModel.requests
+        #expect(firstRequests.map(\.input) == [
+            .functionCallOutputs([
+                FunctionCallOutput(callID: "call_1", output: #"{"assistant":"First"}"#),
+                FunctionCallOutput(callID: "call_2", output: "Multiple handoffs detected, ignoring this one."),
+            ]),
+        ])
+        #expect(await secondModel.responseCount == 0)
+    }
+
+    @Test
+    func mixedToolAndHandoffExecutesBothAndSubmitsBothOutputs() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [
+                    FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+                    FunctionCall(callID: "call_2", name: "transfer_to_target", arguments: "{}"),
+                ]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            tools: [weatherTool(output: "sunny")],
+            handoffs: [Handoff(agent: target)]
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(source, input: "Transfer", context: ())
+
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "Source"),
+                callID: "call_1",
+                name: "get_weather",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .handoffCall(HandoffCallItem(
+                agent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "Target"),
+                callID: "call_2",
+                name: "transfer_to_target",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(
+                agent: RunItemAgent(name: "Source"),
+                callID: "call_1",
+                output: "sunny"
+            )),
+            .handoffOutput(HandoffOutputItem(
+                sourceAgent: RunItemAgent(name: "Source"),
+                targetAgent: RunItemAgent(name: "Target"),
+                callID: "call_2",
+                output: #"{"assistant":"Target"}"#
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "Target"),
+                text: "Target answer",
+                responseID: "resp_2"
+            )),
+        ])
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.map(\.input) == [
+            .functionCallOutputs([
+                FunctionCallOutput(callID: "call_1", output: "sunny"),
+                FunctionCallOutput(callID: "call_2", output: #"{"assistant":"Target"}"#),
+            ]),
+        ])
+    }
+
+    @Test
+    func maxTurnsWithPendingHandoffThrowsBeforeInvokingHandoff() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let recorder = ToolRecorder()
+        let handoff = Handoff<Void, String>(
+            toolName: "transfer_to_target",
+            toolDescription: "Transfer.",
+            agentName: "Target",
+            isEnabled: { _, _ in true }
+        ) { _, _ in
+            await recorder.append("invoked")
+            return TextAgent<Void>(name: "Target", model: model)
+        }
+        let source = TextAgent<Void>(name: "Source", model: model, handoffs: [handoff])
+        let runner = Runner()
+
+        await #expect(throws: AgentError.maxTurnsExceeded) {
+            _ = try await runner.run(source, input: "Transfer", context: (), maxTurns: 1)
+        }
+        #expect(await recorder.values.isEmpty)
+    }
+
     private var objectSchema: JSONSchema {
         [
             "type": .string("object"),

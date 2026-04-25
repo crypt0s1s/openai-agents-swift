@@ -1,3 +1,5 @@
+import Foundation
+
 public actor Runner {
     public init() {}
 
@@ -17,16 +19,22 @@ public actor Runner {
         var newItems: [RunItem] = []
         var nextInput = ModelInput.text(input)
         var nextPreviousResponseID = previousResponseID
-        let outputFormat = agent.outputSchema?.modelOutputFormat
-        let runItemAgent = RunItemAgent(name: agent.name)
+        var currentAgent = agent
 
         for turn in 0..<maxTurns {
-            let enabledTools = await enabledTools(from: agent.tools, contextWrapper: contextWrapper)
-            let response = try await agent.model.getResponse(ModelRequest(
-                systemInstructions: agent.instructions,
+            let outputFormat = currentAgent.outputSchema?.modelOutputFormat
+            let runItemAgent = RunItemAgent(name: currentAgent.name)
+            let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
+            let enabledHandoffs = await enabledHandoffs(
+                from: currentAgent.handoffs,
+                currentAgent: currentAgent,
+                contextWrapper: contextWrapper
+            )
+            let response = try await currentAgent.model.getResponse(ModelRequest(
+                systemInstructions: currentAgent.instructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
-                tools: enabledTools.map(modelTool),
+                tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                 outputFormat: outputFormat
             ))
             rawResponses.append(response)
@@ -36,15 +44,19 @@ public actor Runner {
                     throw AgentError.maxTurnsExceeded
                 }
 
-                let outputs = try await invokeFunctionCalls(
+                let result = try await invokeFunctionCalls(
                     response.functionCalls,
                     enabledTools: enabledTools,
+                    enabledHandoffs: enabledHandoffs,
                     contextWrapper: contextWrapper,
                     agent: runItemAgent,
                     responseID: response.responseID,
                     newItems: &newItems
                 )
-                nextInput = .functionCallOutputs(outputs)
+                if let targetAgent = result.targetAgent {
+                    currentAgent = targetAgent
+                }
+                nextInput = .functionCallOutputs(result.outputs)
                 nextPreviousResponseID = response.responseID
                 continue
             }
@@ -52,7 +64,7 @@ public actor Runner {
             guard let outputText = response.outputText, !outputText.isEmpty else {
                 throw AgentError.missingFinalOutput
             }
-            let finalOutput = try finalOutput(from: outputText, outputSchema: agent.outputSchema)
+            let finalOutput = try finalOutput(from: outputText, outputSchema: currentAgent.outputSchema)
             newItems.append(.messageOutput(MessageOutputItem(
                 agent: runItemAgent,
                 text: outputText,
@@ -65,7 +77,7 @@ public actor Runner {
                 rawResponses: rawResponses,
                 newItems: newItems,
                 lastResponseID: response.responseID,
-                lastAgent: agent,
+                lastAgent: currentAgent,
                 contextWrapper: contextWrapper
             )
         }
@@ -119,15 +131,70 @@ public actor Runner {
         )
     }
 
-    private func invokeFunctionCalls<Context: Sendable>(
+    private func enabledHandoffs<Context: Sendable, Output: Sendable>(
+        from handoffs: [Handoff<Context, Output>],
+        currentAgent: Agent<Context, Output>,
+        contextWrapper: RunContext<Context>
+    ) async -> [Handoff<Context, Output>] {
+        var enabled: [Handoff<Context, Output>] = []
+        for handoff in handoffs {
+            if await handoff.isEnabled(contextWrapper, currentAgent) {
+                enabled.append(handoff)
+            }
+        }
+        return enabled
+    }
+
+    private func modelTool<Context: Sendable, Output: Sendable>(_ handoff: Handoff<Context, Output>) -> ModelTool {
+        .function(
+            name: handoff.toolName,
+            description: handoff.toolDescription,
+            parameters: handoff.inputSchema,
+            strict: handoff.strict
+        )
+    }
+
+    private struct FunctionCallInvocationResult<Context: Sendable, Output: Sendable>: Sendable {
+        let outputs: [FunctionCallOutput]
+        let targetAgent: Agent<Context, Output>?
+    }
+
+    private enum ValidatedFunctionCall<Context: Sendable, Output: Sendable>: Sendable {
+        case tool(callID: String, name: String, arguments: String, tool: FunctionTool<Context>)
+        case handoff(callID: String, name: String, arguments: String, handoff: Handoff<Context, Output>)
+
+        var callID: String {
+            switch self {
+            case let .tool(callID, _, _, _), let .handoff(callID, _, _, _):
+                callID
+            }
+        }
+
+        var name: String {
+            switch self {
+            case let .tool(_, name, _, _), let .handoff(_, name, _, _):
+                name
+            }
+        }
+
+        var arguments: String {
+            switch self {
+            case let .tool(_, _, arguments, _), let .handoff(_, _, arguments, _):
+                arguments
+            }
+        }
+    }
+
+    private func invokeFunctionCalls<Context: Sendable, Output: Sendable>(
         _ functionCalls: [FunctionCall],
         enabledTools: [FunctionTool<Context>],
+        enabledHandoffs: [Handoff<Context, Output>],
         contextWrapper: RunContext<Context>,
         agent: RunItemAgent,
         responseID: String?,
         newItems: inout [RunItem]
-    ) async throws -> [FunctionCallOutput] {
-        var validatedCalls: [(callID: String, name: String, arguments: String, tool: FunctionTool<Context>)] = []
+    ) async throws -> FunctionCallInvocationResult<Context, Output> {
+        var validatedCalls: [ValidatedFunctionCall<Context, Output>] = []
         for functionCall in functionCalls {
             guard
                 let callID = nonEmpty(functionCall.callID),
@@ -136,37 +203,83 @@ public actor Runner {
             else {
                 throw AgentError.malformedFunctionCall
             }
-            guard let tool = enabledTools.first(where: { $0.name == name }) else {
-                throw AgentError.unknownTool(name: name)
+            if let tool = enabledTools.first(where: { $0.name == name }) {
+                validatedCalls.append(.tool(callID: callID, name: name, arguments: arguments, tool: tool))
+                continue
             }
-            validatedCalls.append((callID: callID, name: name, arguments: arguments, tool: tool))
+            if let handoff = enabledHandoffs.first(where: { $0.toolName == name }) {
+                validatedCalls.append(.handoff(callID: callID, name: name, arguments: arguments, handoff: handoff))
+                continue
+            }
+            throw AgentError.unknownTool(name: name)
         }
 
         for call in validatedCalls {
-            newItems.append(.toolCall(ToolCallItem(
-                agent: agent,
-                callID: call.callID,
-                name: call.name,
-                arguments: call.arguments,
-                responseID: responseID
-            )))
+            switch call {
+            case .tool:
+                newItems.append(.toolCall(ToolCallItem(
+                    agent: agent,
+                    callID: call.callID,
+                    name: call.name,
+                    arguments: call.arguments,
+                    responseID: responseID
+                )))
+            case let .handoff(_, _, _, handoff):
+                newItems.append(.handoffCall(HandoffCallItem(
+                    agent: agent,
+                    targetAgent: RunItemAgent(name: handoff.agentName),
+                    callID: call.callID,
+                    name: call.name,
+                    arguments: call.arguments,
+                    responseID: responseID
+                )))
+            }
         }
 
         var outputs: [FunctionCallOutput] = []
         for call in validatedCalls {
+            guard case let .tool(callID, name, arguments, tool) = call else {
+                continue
+            }
             do {
-                let output = try await call.tool.invoke(contextWrapper, call.arguments)
-                outputs.append(FunctionCallOutput(callID: call.callID, output: output))
+                let output = try await tool.invoke(contextWrapper, arguments)
+                outputs.append(FunctionCallOutput(callID: callID, output: output))
                 newItems.append(.toolCallOutput(ToolCallOutputItem(
                     agent: agent,
-                    callID: call.callID,
+                    callID: callID,
                     output: output
                 )))
             } catch {
-                throw AgentError.toolInvocationFailed(name: call.name)
+                throw AgentError.toolInvocationFailed(name: name)
             }
         }
-        return outputs
+
+        var targetAgent: Agent<Context, Output>?
+        for call in validatedCalls {
+            guard case let .handoff(callID, _, arguments, handoff) = call else {
+                continue
+            }
+            guard targetAgent == nil else {
+                outputs.append(FunctionCallOutput(
+                    callID: callID,
+                    output: "Multiple handoffs detected, ignoring this one."
+                ))
+                continue
+            }
+
+            let target = try await handoff.invoke(contextWrapper, arguments)
+            let output = handoffOutput(agentName: target.name)
+            outputs.append(FunctionCallOutput(callID: callID, output: output))
+            newItems.append(.handoffOutput(HandoffOutputItem(
+                sourceAgent: agent,
+                targetAgent: RunItemAgent(name: target.name),
+                callID: callID,
+                output: output
+            )))
+            targetAgent = target
+        }
+
+        return FunctionCallInvocationResult(outputs: outputs, targetAgent: targetAgent)
     }
 
     private func nonEmpty(_ value: String?) -> String? {
@@ -174,5 +287,36 @@ public actor Runner {
             return nil
         }
         return value
+    }
+
+    private func handoffOutput(agentName: String) -> String {
+        #"{"assistant":"\#(jsonEscaped(agentName))"}"#
+    }
+
+    private func jsonEscaped(_ value: String) -> String {
+        var escaped = ""
+        for scalar in value.unicodeScalars {
+            switch scalar {
+            case "\"":
+                escaped += #"\""#
+            case "\\":
+                escaped += "\\\\"
+            case "\u{08}":
+                escaped += #"\b"#
+            case "\u{0C}":
+                escaped += #"\f"#
+            case "\n":
+                escaped += #"\n"#
+            case "\r":
+                escaped += #"\r"#
+            case "\t":
+                escaped += #"\t"#
+            case let scalar where scalar.value < 0x20:
+                escaped += String(format: "\\u%04x", scalar.value)
+            default:
+                escaped.unicodeScalars.append(scalar)
+            }
+        }
+        return escaped
     }
 }
