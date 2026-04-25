@@ -182,4 +182,118 @@ public extension Agent where Output == String {
         self.hooks = hooks
         outputSchema = nil
     }
+
+    func asTool(
+        name: String? = nil,
+        description: String,
+        isEnabled: @escaping @Sendable (RunContext<Context>) async -> Bool = { _ in true },
+        runner: Runner? = nil,
+        maxTurns: Int = 10
+    ) throws -> FunctionTool<Context> {
+        try asTool(
+            name: name,
+            description: description,
+            isEnabled: isEnabled,
+            runner: runner,
+            maxTurns: maxTurns
+        ) { result in
+            result.finalOutput
+        }
+    }
+}
+
+public extension Agent {
+    func asTool(
+        name: String? = nil,
+        description: String,
+        isEnabled: @escaping @Sendable (RunContext<Context>) async -> Bool = { _ in true },
+        runner: Runner? = nil,
+        maxTurns: Int = 10,
+        outputExtractor: @escaping @Sendable (RunResult<Context, Output>) async throws -> String
+    ) throws -> FunctionTool<Context> {
+        let sanitizedName = sanitizedAgentToolName(from: self.name)
+        let toolName = name ?? sanitizedName.name
+        guard !toolName.isEmpty else {
+            throw AgentError.invalidRunConfiguration(message: "Agent tool name cannot be empty.")
+        }
+        if name == nil && !sanitizedName.hasFunctionSafeCharacter {
+            throw AgentError.invalidRunConfiguration(
+                message: "Agent tool name must contain at least one ASCII letter, digit, or underscore."
+            )
+        }
+
+        return FunctionTool<Context>(
+            name: toolName,
+            description: description,
+            parameters: agentToolInputSchema,
+            strict: true,
+            isEnabled: isEnabled
+        ) { contextWrapper, arguments in
+            let input = try decodeAgentToolInput(arguments)
+            let nestedRunner = runner ?? Runner()
+            let result = try await nestedRunner.run(
+                self,
+                input: input.input,
+                context: contextWrapper.context,
+                maxTurns: maxTurns
+            )
+            return try await outputExtractor(result)
+        }
+    }
+}
+
+private struct AgentToolInput {
+    let input: String
+}
+
+private let agentToolInputSchema: JSONSchema = [
+    "type": .string("object"),
+    "properties": .object([
+        "input": .object([
+            "type": .string("string"),
+        ]),
+    ]),
+    "required": .array([
+        .string("input"),
+    ]),
+    "additionalProperties": .bool(false),
+]
+
+private func sanitizedAgentToolName(from name: String) -> (name: String, hasFunctionSafeCharacter: Bool) {
+    var hasFunctionSafeCharacter = false
+    let lowercased = name.lowercased()
+    let scalars = lowercased.unicodeScalars.map { scalar -> UnicodeScalar in
+        if scalar == " " || scalar == "\t" || scalar == "\n" || scalar == "\r" {
+            return "_"
+        }
+        if
+            ("a"..."z").contains(scalar)
+            || ("0"..."9").contains(scalar)
+            || scalar == "_"
+        {
+            hasFunctionSafeCharacter = true
+            return scalar
+        }
+        return "_"
+    }
+    return (String(String.UnicodeScalarView(scalars)), hasFunctionSafeCharacter)
+}
+
+private func decodeAgentToolInput(_ arguments: String) throws -> AgentToolInput {
+    guard let data = arguments.data(using: .utf8) else {
+        throw AgentError.invalidRunConfiguration(message: "Agent tool input must be valid UTF-8 JSON.")
+    }
+    do {
+        let object = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        guard object.count == 1, case .string(let input)? = object["input"] else {
+            throw AgentError.invalidRunConfiguration(
+                message: "Agent tool arguments must be a JSON object with a string input field."
+            )
+        }
+        return AgentToolInput(input: input)
+    } catch {
+        throw AgentError.invalidRunConfiguration(
+            message: "Agent tool arguments must be a JSON object with a string input field."
+        )
+    }
 }

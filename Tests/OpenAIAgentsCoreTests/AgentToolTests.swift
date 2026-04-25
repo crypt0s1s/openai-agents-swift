@@ -1,0 +1,220 @@
+import Foundation
+import OpenAIAgentsCore
+import OpenAIAgentsTesting
+import Testing
+
+@Suite
+struct AgentToolTests {
+    @Test
+    func metadataUsesDerivedNameRequiredDescriptionAndStrictSchema() async throws {
+        let agent = TextAgent<Void>(name: "Research Agent!", model: FakeModel())
+
+        let tool = try agent.asTool(description: "Research a topic.")
+
+        #expect(tool.name == "research_agent_")
+        #expect(tool.description == "Research a topic.")
+        #expect(tool.strict)
+        #expect(tool.parameters == agentToolSchema)
+    }
+
+    @Test
+    func metadataUsesExplicitName() async throws {
+        let agent = TextAgent<Void>(name: "Research Agent!", model: FakeModel())
+
+        let tool = try agent.asTool(name: "research", description: "Research a topic.")
+
+        #expect(tool.name == "research")
+        #expect(tool.description == "Research a topic.")
+    }
+
+    @Test
+    func invalidDerivedNameThrowsInvalidRunConfigurationDuringConstruction() async throws {
+        let agent = TextAgent<Void>(name: "!!!", model: FakeModel())
+
+        #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Agent tool name must contain at least one ASCII letter, digit, or underscore."
+        )) {
+            _ = try agent.asTool(description: "Invalid name.")
+        }
+    }
+
+    @Test
+    func emptyExplicitNameThrowsInvalidRunConfigurationDuringConstruction() async throws {
+        let agent = TextAgent<Void>(name: "Child", model: FakeModel())
+
+        #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Agent tool name cannot be empty."
+        )) {
+            _ = try agent.asTool(name: "", description: "Invalid name.")
+        }
+    }
+
+    @Test
+    func nestedRunReceivesOnlyDecodedToolInputAndParentContinues() async throws {
+        let parentModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_parent_1",
+                functionCalls: [
+                    FunctionCall(
+                        callID: "call_1",
+                        name: "child_agent",
+                        arguments: #"{"input":"child prompt"}"#
+                    ),
+                ]
+            ),
+            ModelResponse(responseID: "resp_parent_2", outputText: "parent final"),
+        ])
+        let childModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_child_1", outputText: "child final"),
+        ])
+        let child = TextAgent<Void>(name: "Child Agent", model: childModel)
+        let parent = TextAgent<Void>(
+            name: "Parent",
+            model: parentModel,
+            tools: [try child.asTool(description: "Run the child agent.")]
+        )
+
+        let result = try await Runner().run(parent, input: "parent prompt", context: ())
+
+        #expect(result.finalOutput == "parent final")
+        let childRequests = await childModel.requests
+        #expect(childRequests.map(\.input) == [.text("child prompt")])
+        #expect(childRequests.map(\.previousResponseID) == [nil])
+
+        let parentRequests = await parentModel.requests
+        #expect(parentRequests.count == 2)
+        #expect(parentRequests[1].input == .functionCallOutputs([
+            FunctionCallOutput(callID: "call_1", output: "child final"),
+        ]))
+    }
+
+    @Test
+    func stringOutputAgentToolReturnsNestedFinalOutput() async throws {
+        let childModel = FakeModel(responses: [
+            ModelResponse(outputText: "nested final"),
+        ])
+        let child = TextAgent<Void>(name: "Child", model: childModel)
+        let tool = try child.asTool(description: "Run child.")
+
+        let output = try await tool.invoke(RunContext(()), #"{"input":"go"}"#)
+
+        #expect(output == "nested final")
+    }
+
+    @Test
+    func genericAgentToolReturnsExtractorOutput() async throws {
+        let childModel = FakeModel(responses: [
+            ModelResponse(outputText: #"{"answer":"nested answer"}"#),
+        ])
+        let child = Agent<Void, Answer>(
+            name: "Structured Child",
+            model: childModel,
+            outputSchema: answerOutputSchema
+        )
+        let tool = try child.asTool(description: "Run structured child.") { result in
+            result.finalOutput.answer
+        }
+
+        let output = try await tool.invoke(RunContext(()), #"{"input":"go"}"#)
+
+        #expect(output == "nested answer")
+    }
+
+    @Test
+    func disabledAgentToolIsAbsentFromSerializedModelTools() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "done"),
+        ])
+        let child = TextAgent<Void>(name: "Child", model: FakeModel())
+        let parent = TextAgent<Void>(
+            name: "Parent",
+            model: model,
+            tools: [
+                try child.asTool(
+                    description: "Disabled child.",
+                    isEnabled: { _ in false }
+                ),
+            ]
+        )
+
+        _ = try await Runner().run(parent, input: "hello", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools.isEmpty == true)
+    }
+
+    @Test(arguments: [
+        "not-json",
+        "{}",
+        #"{"input":1}"#,
+        #"{"input":"go","extra":1}"#,
+    ])
+    func invalidToolInputIsRejected(arguments: String) async throws {
+        let child = TextAgent<Void>(name: "Child", model: FakeModel())
+        let tool = try child.asTool(description: "Run child.")
+
+        await #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Agent tool arguments must be a JSON object with a string input field."
+        )) {
+            _ = try await tool.invoke(RunContext(()), arguments)
+        }
+    }
+
+    @Test
+    func injectedRunnerIsUsedForNestedRun() async throws {
+        let traceProcessor = InMemoryTraceProcessor()
+        let injectedRunner = Runner(tracing: TracingConfiguration(
+            isEnabled: true,
+            processors: [traceProcessor]
+        ))
+        let childModel = FakeModel(responses: [
+            ModelResponse(outputText: "nested final"),
+        ])
+        let child = TextAgent<Void>(name: "Child", model: childModel)
+        let tool = try child.asTool(
+            description: "Run child.",
+            runner: injectedRunner
+        )
+
+        _ = try await tool.invoke(RunContext(()), #"{"input":"go"}"#)
+
+        let events = await traceProcessor.events
+        #expect(events.contains { event in
+            if case .traceStart(let trace) = event {
+                return trace.name == "Child"
+            }
+            return false
+        })
+    }
+}
+
+private struct Answer: Decodable, Sendable, Equatable {
+    let answer: String
+}
+
+private let answerOutputSchema = OutputSchema<Answer>(
+    name: "answer",
+    schema: [
+        "type": .string("object"),
+        "properties": .object([
+            "answer": .object([
+                "type": .string("string"),
+            ]),
+        ]),
+        "required": .array([.string("answer")]),
+        "additionalProperties": .bool(false),
+    ]
+)
+
+private let agentToolSchema: JSONSchema = [
+    "type": .string("object"),
+    "properties": .object([
+        "input": .object([
+            "type": .string("string"),
+        ]),
+    ]),
+    "required": .array([
+        .string("input"),
+    ]),
+    "additionalProperties": .bool(false),
+]
