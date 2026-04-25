@@ -30,6 +30,27 @@ struct AgentToolTests {
     }
 
     @Test
+    func imageGenerationToolStoresProperties() {
+        let tool = ImageGenerationTool(
+            model: "gpt-image-1",
+            size: .square,
+            quality: .high,
+            outputFormat: .webp,
+            background: .transparent,
+            moderation: .low,
+            outputCompression: 80
+        )
+
+        #expect(tool.model == "gpt-image-1")
+        #expect(tool.size == .square)
+        #expect(tool.quality == .high)
+        #expect(tool.outputFormat == .webp)
+        #expect(tool.background == .transparent)
+        #expect(tool.moderation == .low)
+        #expect(tool.outputCompression == 80)
+    }
+
+    @Test
     func webSearchToolDefaultsAndStoresProperties() {
         let defaults = WebSearchTool()
         #expect(defaults.searchContextSize == .medium)

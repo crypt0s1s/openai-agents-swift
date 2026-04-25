@@ -415,6 +415,39 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesImageGenerationToolWithOptions() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.imageGeneration(ImageGenerationTool(
+                model: "gpt-image-1",
+                size: .portrait,
+                quality: .high,
+                outputFormat: .webp,
+                background: .transparent,
+                moderation: .low,
+                outputCompression: 80
+            ))]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "image_generation")
+        #expect(tool["model"] as? String == "gpt-image-1")
+        #expect(tool["size"] as? String == "1024x1536")
+        #expect(tool["quality"] as? String == "high")
+        #expect(tool["output_format"] as? String == "webp")
+        #expect(tool["background"] as? String == "transparent")
+        #expect(tool["moderation"] as? String == "low")
+        #expect(tool["output_compression"] as? Int == 80)
+    }
+
+    @Test
     func requestEncodesFunctionAndFileSearchToolsTogether() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Hello"))
@@ -667,6 +700,7 @@ struct OpenAIResponsesModelTests {
         (ModelToolChoice.hosted(.fileSearch), "file_search"),
         (ModelToolChoice.hosted(.webSearch), "web_search"),
         (ModelToolChoice.hosted(.codeInterpreter), "code_interpreter"),
+        (ModelToolChoice.hosted(.imageGeneration), "image_generation"),
         (ModelToolChoice.hosted(HostedToolChoice(rawValue: "web_search_preview")), "web_search_preview"),
     ])
     func requestEncodesHostedToolChoices(toolChoice: ModelToolChoice, expected: String) async throws {
@@ -723,6 +757,51 @@ struct OpenAIResponsesModelTests {
             functionCalls: [
                 FunctionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#),
                 FunctionCall(callID: "call_2", name: "get_time", arguments: "{}"),
+            ]
+        ))
+    }
+
+    @Test
+    func responseOutputImageGenerationCallMapsToHostedToolCalls() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_image",
+              "output": [
+                {
+                  "id": "ig_123",
+                  "type": "image_generation_call",
+                  "status": "completed",
+                  "result": "base64-result"
+                },
+                {
+                  "type": "message",
+                  "content": [
+                    { "type": "output_text", "text": "Done" }
+                  ]
+                }
+              ]
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        #expect(response == ModelResponse(
+            responseID: "resp_image",
+            outputText: "Done",
+            hostedToolCalls: [
+                HostedToolCall(
+                    id: "ig_123",
+                    type: "image_generation_call",
+                    status: "completed",
+                    result: "base64-result"
+                ),
             ]
         ))
     }

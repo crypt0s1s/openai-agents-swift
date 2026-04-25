@@ -74,6 +74,8 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
             .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
         case let .toolCallOutput(output):
             .functionCallOutput(callID: output.callID, output: output.output)
+        case .hostedToolCall:
+            nil
         case let .handoffCall(call):
             .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
         case let .handoffOutput(output):

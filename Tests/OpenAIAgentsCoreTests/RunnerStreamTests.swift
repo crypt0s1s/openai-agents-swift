@@ -229,6 +229,65 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunSendsImageGenerationToolToModel() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done")),
+        ])
+        let imageGeneration = ImageGenerationTool(model: "gpt-image-1", size: .landscape)
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.imageGeneration(imageGeneration)]
+        )
+
+        let stream = await Runner().runStreamed(agent, input: "Create image", context: ())
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.imageGeneration(imageGeneration)])
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
+    func streamedRunEmitsHostedToolCallRunItemFromCompletedResponse() async throws {
+        let hostedCall = HostedToolCall(
+            id: "ig_123",
+            type: "image_generation_call",
+            status: "completed",
+            result: "base64-result"
+        )
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done", hostedToolCalls: [hostedCall])),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(agent, input: "Create image", context: ())
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.toolCalled, .messageOutputCreated])
+        let runItems = events.compactMap { event -> RunItem? in
+            guard case let .runItemStreamEvent(runItemEvent) = event else {
+                return nil
+            }
+            return runItemEvent.item
+        }
+        #expect(runItems == [
+            .hostedToolCall(HostedToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                toolCall: hostedCall,
+                responseID: "resp_1"
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_1"
+            )),
+        ])
+    }
+
+    @Test
     func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([

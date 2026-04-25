@@ -2,6 +2,7 @@ public enum RunItem: Sendable, Equatable {
     case messageOutput(MessageOutputItem)
     case toolCall(ToolCallItem)
     case toolCallOutput(ToolCallOutputItem)
+    case hostedToolCall(HostedToolCallItem)
     case handoffCall(HandoffCallItem)
     case handoffOutput(HandoffOutputItem)
 }
@@ -51,6 +52,18 @@ public struct ToolCallOutputItem: Sendable, Equatable {
         self.agent = agent
         self.callID = callID
         self.output = output
+    }
+}
+
+public struct HostedToolCallItem: Sendable, Equatable {
+    public let agent: RunItemAgent
+    public let toolCall: HostedToolCall
+    public let responseID: String?
+
+    public init(agent: RunItemAgent, toolCall: HostedToolCall, responseID: String?) {
+        self.agent = agent
+        self.toolCall = toolCall
+        self.responseID = responseID
     }
 }
 

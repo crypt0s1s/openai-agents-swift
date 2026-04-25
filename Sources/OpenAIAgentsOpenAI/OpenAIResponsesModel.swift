@@ -176,6 +176,16 @@ public struct OpenAIResponsesModel: Model {
             .codeInterpreter(OpenAIResponseCodeInterpreterTool(
                 container: openAICodeInterpreterContainer(from: tool.container)
             ))
+        case let .imageGeneration(tool):
+            .imageGeneration(OpenAIResponseImageGenerationTool(
+                model: tool.model,
+                size: tool.size.map { OpenAIResponseImageGenerationSize(rawValue: $0.rawValue) },
+                quality: tool.quality.map { OpenAIResponseImageGenerationQuality(rawValue: $0.rawValue) },
+                outputFormat: tool.outputFormat.map { OpenAIResponseImageGenerationOutputFormat(rawValue: $0.rawValue) },
+                background: tool.background.map { OpenAIResponseImageGenerationBackground(rawValue: $0.rawValue) },
+                moderation: tool.moderation.map { OpenAIResponseImageGenerationModeration(rawValue: $0.rawValue) },
+                outputCompression: tool.outputCompression
+            ))
         }
     }
 
@@ -267,11 +277,25 @@ public struct OpenAIResponsesModel: Model {
             } ?? []
     }
 
+    private func hostedToolCalls(from response: OpenAIResponse) -> [HostedToolCall] {
+        response.output?
+            .filter { $0.type == "image_generation_call" }
+            .map { item in
+                HostedToolCall(
+                    id: item.id,
+                    type: item.type,
+                    status: item.status,
+                    result: item.result
+                )
+            } ?? []
+    }
+
     private func modelResponse(from response: OpenAIResponse) -> ModelResponse {
         ModelResponse(
             responseID: response.id,
             outputText: response.outputText,
             functionCalls: functionCalls(from: response),
+            hostedToolCalls: hostedToolCalls(from: response),
             usage: usage(from: response.usage)
         )
     }
@@ -287,6 +311,7 @@ public struct OpenAIResponsesModel: Model {
                     arguments: functionCall.arguments
                 )
             },
+            hostedToolCalls: accumulator.completedResponse.map(hostedToolCalls(from:)) ?? [],
             usage: usage(from: accumulator.completedResponse?.usage)
         )
     }

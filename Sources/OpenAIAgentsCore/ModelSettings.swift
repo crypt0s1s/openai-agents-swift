@@ -52,6 +52,7 @@ public struct HostedToolChoice: RawRepresentable, ExpressibleByStringLiteral, Se
     public static let fileSearch: Self = "file_search"
     public static let webSearch: Self = "web_search"
     public static let codeInterpreter: Self = "code_interpreter"
+    public static let imageGeneration: Self = "image_generation"
 }
 
 public enum ModelToolChoice: Sendable, Equatable {

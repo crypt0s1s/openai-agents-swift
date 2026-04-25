@@ -587,6 +587,33 @@ struct RunnerTests {
     }
 
     @Test
+    func runnerSendsImageGenerationToolToModel() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let imageGeneration = ImageGenerationTool(
+            model: "gpt-image-1",
+            size: .square,
+            quality: .high,
+            outputFormat: .webp,
+            background: .transparent,
+            moderation: .low,
+            outputCompression: 80
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.imageGeneration(imageGeneration)]
+        )
+
+        _ = try await Runner().run(agent, input: "Create image", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.imageGeneration(imageGeneration)])
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
     func runnerOmitsWebSearchIncludeWhenSourcesAreNotRequested() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
@@ -619,6 +646,7 @@ struct RunnerTests {
         let fileSearch = FileSearchTool(vectorStoreIDs: ["vs_123"])
         let webSearch = WebSearchTool()
         let codeInterpreter = CodeInterpreterTool(container: .id("cntr_123"))
+        let imageGeneration = ImageGenerationTool(model: "gpt-image-1")
         let agent = TextAgent<Void>(
             name: "test",
             model: model,
@@ -627,6 +655,7 @@ struct RunnerTests {
                 .fileSearch(fileSearch),
                 .webSearch(webSearch),
                 .codeInterpreter(codeInterpreter),
+                .imageGeneration(imageGeneration),
             ]
         )
 
@@ -637,6 +666,58 @@ struct RunnerTests {
             .fileSearch(fileSearch),
             .webSearch(webSearch),
             .codeInterpreter(codeInterpreter),
+            .imageGeneration(imageGeneration),
+        ])
+    }
+
+    @Test
+    func runnerSurfacesHostedToolCallItemsBeforeMessageOutput() async throws {
+        let hostedCall = HostedToolCall(
+            id: "ig_123",
+            type: "image_generation_call",
+            status: "completed",
+            result: "base64-result"
+        )
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done", hostedToolCalls: [hostedCall]),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let result = try await Runner().run(agent, input: "Create image", context: ())
+
+        #expect(result.finalOutput == "Done")
+        #expect(result.newItems == [
+            .hostedToolCall(HostedToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                toolCall: hostedCall,
+                responseID: "resp_123"
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_123"
+            )),
+        ])
+    }
+
+    @Test
+    func toInputListOmitsHostedToolCallItems() async throws {
+        let hostedCall = HostedToolCall(
+            id: "ig_123",
+            type: "image_generation_call",
+            status: "completed",
+            result: "base64-result"
+        )
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done", hostedToolCalls: [hostedCall]),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let result = try await Runner().run(agent, input: "Create image", context: ())
+
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Create image"),
+            .message(role: "assistant", content: "Done"),
         ])
     }
 

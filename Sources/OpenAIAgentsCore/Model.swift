@@ -112,6 +112,21 @@ public enum ModelTool: Sendable, Equatable {
     case fileSearch(FileSearchTool)
     case webSearch(WebSearchTool)
     case codeInterpreter(CodeInterpreterTool)
+    case imageGeneration(ImageGenerationTool)
+}
+
+public struct HostedToolCall: Sendable, Equatable {
+    public let id: String?
+    public let type: String?
+    public let status: String?
+    public let result: String?
+
+    public init(id: String? = nil, type: String? = nil, status: String? = nil, result: String? = nil) {
+        self.id = id
+        self.type = type
+        self.status = status
+        self.result = result
+    }
 }
 
 public enum ModelRequestInclude: Sendable, Equatable {
@@ -200,17 +215,20 @@ public struct ModelResponse: Sendable, Equatable {
     public let responseID: String?
     public let outputText: String?
     public let functionCalls: [FunctionCall]
+    public let hostedToolCalls: [HostedToolCall]
     public let usage: Usage
 
     public init(
         responseID: String? = nil,
         outputText: String? = nil,
         functionCalls: [FunctionCall] = [],
+        hostedToolCalls: [HostedToolCall] = [],
         usage: Usage = Usage()
     ) {
         self.responseID = responseID
         self.outputText = outputText
         self.functionCalls = functionCalls
+        self.hostedToolCalls = hostedToolCalls
         self.usage = usage
     }
 }

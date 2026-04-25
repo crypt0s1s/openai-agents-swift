@@ -3,6 +3,7 @@ public enum AgentTool<Context: Sendable>: Sendable {
     case fileSearch(FileSearchTool)
     case webSearch(WebSearchTool)
     case codeInterpreter(CodeInterpreterTool)
+    case imageGeneration(ImageGenerationTool)
 }
 
 public struct FileSearchTool: Sendable, Equatable {
@@ -105,4 +106,78 @@ public struct CodeInterpreterMemoryLimit: RawRepresentable, ExpressibleByStringL
     public static let fourGB: Self = "4g"
     public static let sixteenGB: Self = "16g"
     public static let sixtyFourGB: Self = "64g"
+}
+
+public struct ImageGenerationTool: Sendable, Equatable {
+    public let model: String?
+    public let size: ImageGenerationSize?
+    public let quality: ImageGenerationQuality?
+    public let outputFormat: ImageGenerationOutputFormat?
+    public let background: ImageGenerationBackground?
+    public let moderation: ImageGenerationModeration?
+    public let outputCompression: Int?
+
+    public init(
+        model: String? = nil,
+        size: ImageGenerationSize? = nil,
+        quality: ImageGenerationQuality? = nil,
+        outputFormat: ImageGenerationOutputFormat? = nil,
+        background: ImageGenerationBackground? = nil,
+        moderation: ImageGenerationModeration? = nil,
+        outputCompression: Int? = nil
+    ) {
+        self.model = model
+        self.size = size
+        self.quality = quality
+        self.outputFormat = outputFormat
+        self.background = background
+        self.moderation = moderation
+        self.outputCompression = outputCompression
+    }
+}
+
+public struct ImageGenerationSize: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let auto: Self = "auto"
+    public static let square: Self = "1024x1024"
+    public static let portrait: Self = "1024x1536"
+    public static let landscape: Self = "1536x1024"
+}
+
+public struct ImageGenerationQuality: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let auto: Self = "auto"
+    public static let low: Self = "low"
+    public static let medium: Self = "medium"
+    public static let high: Self = "high"
+}
+
+public struct ImageGenerationOutputFormat: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let png: Self = "png"
+    public static let jpeg: Self = "jpeg"
+    public static let webp: Self = "webp"
+}
+
+public struct ImageGenerationBackground: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let auto: Self = "auto"
+    public static let transparent: Self = "transparent"
+    public static let opaque: Self = "opaque"
+}
+
+public struct ImageGenerationModeration: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let auto: Self = "auto"
+    public static let low: Self = "low"
 }

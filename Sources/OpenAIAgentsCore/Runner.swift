@@ -385,6 +385,7 @@ public actor Runner {
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
+            let hostedImageGenerationTools = imageGenerationTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -435,6 +436,7 @@ public actor Runner {
                     + hostedFileSearchTools.map(modelTool)
                     + hostedWebSearchTools.map(modelTool)
                     + hostedCodeInterpreterTools.map(modelTool)
+                    + hostedImageGenerationTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -468,6 +470,13 @@ public actor Runner {
             contextWrapper.usage.add(response.usage)
             turnUsage.add(response.usage)
             taskUsage.add(response.usage)
+
+            appendHostedToolCalls(
+                response.hostedToolCalls,
+                agent: runItemAgent,
+                responseID: response.responseID,
+                newItems: &newItems
+            )
 
             if !response.functionCalls.isEmpty {
                 let result = try await invokeFunctionCalls(
@@ -752,6 +761,7 @@ public actor Runner {
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
+            let hostedImageGenerationTools = imageGenerationTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -802,6 +812,7 @@ public actor Runner {
                     + hostedFileSearchTools.map(modelTool)
                     + hostedWebSearchTools.map(modelTool)
                     + hostedCodeInterpreterTools.map(modelTool)
+                    + hostedImageGenerationTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -839,6 +850,18 @@ public actor Runner {
             contextWrapper.usage.add(response.usage)
             turnUsage.add(response.usage)
             taskUsage.add(response.usage)
+
+            appendHostedToolCalls(
+                response.hostedToolCalls,
+                agent: runItemAgent,
+                responseID: response.responseID,
+                newItems: &newItems
+            ) { item in
+                continuation.yield(.runItemStreamEvent(RunItemStreamEvent(
+                    name: self.streamEventName(for: item),
+                    item: item
+                )))
+            }
 
             if !response.functionCalls.isEmpty {
                 let result = try await invokeFunctionCalls(
@@ -1189,6 +1212,15 @@ public actor Runner {
         }
     }
 
+    private func imageGenerationTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [ImageGenerationTool] {
+        tools.compactMap { tool in
+            guard case let .imageGeneration(imageGenerationTool) = tool else {
+                return nil
+            }
+            return imageGenerationTool
+        }
+    }
+
     private func modelRequestInclude(
         from fileSearchTools: [FileSearchTool],
         webSearchTools: [WebSearchTool]
@@ -1240,6 +1272,10 @@ public actor Runner {
 
     private func modelTool(_ tool: CodeInterpreterTool) -> ModelTool {
         .codeInterpreter(tool)
+    }
+
+    private func modelTool(_ tool: ImageGenerationTool) -> ModelTool {
+        .imageGeneration(tool)
     }
 
     private func enabledHandoffs<Context: Sendable, Output: Sendable>(
@@ -1676,6 +1712,22 @@ public actor Runner {
         onNewItem?(item)
     }
 
+    private func appendHostedToolCalls(
+        _ hostedToolCalls: [HostedToolCall],
+        agent: RunItemAgent,
+        responseID: String?,
+        newItems: inout [RunItem],
+        onNewItem: ((RunItem) -> Void)? = nil
+    ) {
+        for hostedToolCall in hostedToolCalls {
+            appendRunItem(.hostedToolCall(HostedToolCallItem(
+                agent: agent,
+                toolCall: hostedToolCall,
+                responseID: responseID
+            )), to: &newItems, onNewItem: onNewItem)
+        }
+    }
+
     private func streamEventName(for item: RunItem) -> RunItemStreamEventName {
         switch item {
         case .messageOutput:
@@ -1684,6 +1736,8 @@ public actor Runner {
             .toolCalled
         case .toolCallOutput:
             .toolOutput
+        case .hostedToolCall:
+            .toolCalled
         case .handoffCall:
             .handoffRequested
         case .handoffOutput:
@@ -1746,6 +1800,8 @@ public actor Runner {
             .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
         case let .toolCallOutput(output):
             .functionCallOutput(callID: output.callID, output: output.output)
+        case .hostedToolCall:
+            nil
         case let .handoffCall(call):
             .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
         case let .handoffOutput(output):
