@@ -13,6 +13,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public let outputSchema: OutputSchema<Output>?
     public let inputGuardrails: [InputGuardrail<Context, Output>]
     public let outputGuardrails: [OutputGuardrail<Context, Output>]
+    public let hooks: AgentHooks<Context, Output>?
 
     public init(
         name: String,
@@ -25,6 +26,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         handoffs: [Handoff<Context, Output>] = [],
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
         outputSchema: OutputSchema<Output>
     ) {
         identity = UUID()
@@ -38,6 +40,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.handoffs = handoffs
         self.inputGuardrails = inputGuardrails
         self.outputGuardrails = outputGuardrails
+        self.hooks = hooks
         self.outputSchema = outputSchema
     }
 }
@@ -55,7 +58,8 @@ public extension Agent where Output == String {
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
         inputGuardrails: [InputGuardrail<Context, String>] = [],
-        outputGuardrails: [OutputGuardrail<Context, String>] = []
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
     ) {
         identity = UUID()
         self.name = name
@@ -68,6 +72,7 @@ public extension Agent where Output == String {
         self.handoffs = handoffs
         self.inputGuardrails = inputGuardrails
         self.outputGuardrails = outputGuardrails
+        self.hooks = hooks
         self.outputSchema = nil
     }
 }

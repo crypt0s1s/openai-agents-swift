@@ -13,7 +13,8 @@ public actor Runner {
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
-        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
     ) -> RunResultStream<Context, Output> {
         runStreamed(
             agent,
@@ -26,7 +27,8 @@ public actor Runner {
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
-            outputGuardrails: outputGuardrails
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
         )
     }
 
@@ -40,7 +42,8 @@ public actor Runner {
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
-        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
     ) -> RunResultStream<Context, Output> {
         runStreamed(
             agent,
@@ -53,7 +56,8 @@ public actor Runner {
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
-            outputGuardrails: outputGuardrails
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
         )
     }
 
@@ -68,7 +72,8 @@ public actor Runner {
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
-        outputGuardrails: [OutputGuardrail<Context, Output>]
+        outputGuardrails: [OutputGuardrail<Context, Output>],
+        hooks: RunHooks<Context, Output>?
     ) -> RunResultStream<Context, Output> {
         let state = RunResultStreamState(currentAgent: agent)
         let currentInputItemsForSession = normalizedInputItems(from: modelInput)
@@ -87,6 +92,7 @@ public actor Runner {
                         modelSettings: modelSettings,
                         inputGuardrails: inputGuardrails,
                         outputGuardrails: outputGuardrails,
+                        hooks: hooks,
                         state: state,
                         continuation: continuation
                     )
@@ -120,7 +126,8 @@ public actor Runner {
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
-        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
     ) async throws -> RunResult<Context, Output> {
         try await run(
             agent,
@@ -133,7 +140,8 @@ public actor Runner {
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
-            outputGuardrails: outputGuardrails
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
         )
     }
 
@@ -147,7 +155,8 @@ public actor Runner {
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
-        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
     ) async throws -> RunResult<Context, Output> {
         try await run(
             agent,
@@ -160,7 +169,8 @@ public actor Runner {
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
-            outputGuardrails: outputGuardrails
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
         )
     }
 
@@ -175,7 +185,8 @@ public actor Runner {
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
-        outputGuardrails: [OutputGuardrail<Context, Output>]
+        outputGuardrails: [OutputGuardrail<Context, Output>],
+        hooks: RunHooks<Context, Output>?
     ) async throws -> RunResult<Context, Output> {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
@@ -189,7 +200,7 @@ public actor Runner {
         let currentInputItemsForSession = normalizedInputItems(from: modelInput)
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
-        let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
+        let normalizedPreparedInputItems = normalizedInputItems(from: preparedModelInput)
         var contextWrapper = RunContext(context)
         let inputGuardrailResults: [InputGuardrailResult]
         do {
@@ -215,6 +226,8 @@ public actor Runner {
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
+            let currentTurnInputItems = normalizedInputItems(from: nextInput)
+            try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
             let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -226,14 +239,17 @@ public actor Runner {
                 overriding: modelSettings,
                 agentsWithResettableToolUse: agentsWithResettableToolUse
             )
-            let response = try await currentAgent.model.getResponse(ModelRequest(
+            let request = ModelRequest(
                 systemInstructions: currentAgent.instructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
-            ))
+            )
+            try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
+            let response = try await currentAgent.model.getResponse(request)
+            try await callLLMEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, response: response)
             rawResponses.append(response)
             contextWrapper.usage.add(response.usage)
 
@@ -247,6 +263,8 @@ public actor Runner {
                     enabledTools: enabledTools,
                     enabledHandoffs: enabledHandoffs,
                     contextWrapper: contextWrapper,
+                    currentAgent: currentAgent,
+                    hooks: hooks,
                     agent: runItemAgent,
                     responseID: response.responseID,
                     newItems: &newItems,
@@ -260,7 +278,7 @@ public actor Runner {
                     currentAgent = targetAgent
                 }
                 (nextInput, nextPreviousResponseID) = nextTurnInput(
-                    originalInputItems: normalizedInputItems,
+                    originalInputItems: normalizedPreparedInputItems,
                     newItems: newItems,
                     outputs: result.outputs,
                     responseID: response.responseID
@@ -278,6 +296,7 @@ public actor Runner {
                 agent: currentAgent,
                 output: finalOutput
             )
+            try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
             newItems.append(.messageOutput(MessageOutputItem(
                 agent: runItemAgent,
                 text: outputText,
@@ -317,6 +336,7 @@ public actor Runner {
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
         outputGuardrails: [OutputGuardrail<Context, Output>],
+        hooks: RunHooks<Context, Output>?,
         state: RunResultStreamState<Context, Output>,
         continuation: AsyncThrowingStream<RunStreamEvent<Context, Output>, Error>.Continuation
     ) async throws -> RunResult<Context, Output> {
@@ -332,7 +352,7 @@ public actor Runner {
         let currentInputItemsForSession = normalizedInputItems(from: modelInput)
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
-        let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
+        let normalizedPreparedInputItems = normalizedInputItems(from: preparedModelInput)
         var contextWrapper = RunContext(context)
         let inputGuardrailResults: [InputGuardrailResult]
         do {
@@ -358,6 +378,8 @@ public actor Runner {
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
+            let currentTurnInputItems = normalizedInputItems(from: nextInput)
+            try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
             let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -369,18 +391,21 @@ public actor Runner {
                 overriding: modelSettings,
                 agentsWithResettableToolUse: agentsWithResettableToolUse
             )
+            let request = ModelRequest(
+                systemInstructions: currentAgent.instructions,
+                input: nextInput,
+                previousResponseID: nextPreviousResponseID,
+                tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
+                outputFormat: outputFormat,
+                modelSettings: modelSettings
+            )
+            try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
             let response = try await streamedResponse(
                 from: currentAgent.model,
-                request: ModelRequest(
-                    systemInstructions: currentAgent.instructions,
-                    input: nextInput,
-                    previousResponseID: nextPreviousResponseID,
-                    tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
-                    outputFormat: outputFormat,
-                    modelSettings: modelSettings
-                ),
+                request: request,
                 continuation: continuation
             )
+            try await callLLMEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, response: response)
             rawResponses.append(response)
             contextWrapper.usage.add(response.usage)
 
@@ -394,6 +419,8 @@ public actor Runner {
                     enabledTools: enabledTools,
                     enabledHandoffs: enabledHandoffs,
                     contextWrapper: contextWrapper,
+                    currentAgent: currentAgent,
+                    hooks: hooks,
                     agent: runItemAgent,
                     responseID: response.responseID,
                     newItems: &newItems,
@@ -414,7 +441,7 @@ public actor Runner {
                     continuation.yield(.agentUpdatedStreamEvent(targetAgent))
                 }
                 (nextInput, nextPreviousResponseID) = nextTurnInput(
-                    originalInputItems: normalizedInputItems,
+                    originalInputItems: normalizedPreparedInputItems,
                     newItems: newItems,
                     outputs: result.outputs,
                     responseID: response.responseID
@@ -432,6 +459,7 @@ public actor Runner {
                 agent: currentAgent,
                 output: finalOutput
             )
+            try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
             let item = RunItem.messageOutput(MessageOutputItem(
                 agent: runItemAgent,
                 text: outputText,
@@ -659,6 +687,8 @@ public actor Runner {
         enabledTools: [FunctionTool<Context>],
         enabledHandoffs: [Handoff<Context, Output>],
         contextWrapper: RunContext<Context>,
+        currentAgent: Agent<Context, Output>,
+        hooks: RunHooks<Context, Output>?,
         agent: RunItemAgent,
         responseID: String?,
         newItems: inout [RunItem],
@@ -735,6 +765,13 @@ public actor Runner {
                 )), to: &newItems, onNewItem: onNewItem)
                 continue
             }
+            try await callToolStartHooks(
+                hooks,
+                contextWrapper: contextWrapper,
+                agent: currentAgent,
+                tool: tool,
+                toolCall: toolCall
+            )
             let rawOutput: String
             do {
                 rawOutput = try await tool.invoke(contextWrapper, arguments)
@@ -748,6 +785,14 @@ public actor Runner {
                 toolCall: toolCall,
                 output: rawOutput,
                 allResults: &toolOutputGuardrailResults
+            )
+            try await callToolEndHooks(
+                hooks,
+                contextWrapper: contextWrapper,
+                agent: currentAgent,
+                tool: tool,
+                toolCall: toolCall,
+                output: output
             )
             outputs.append(FunctionCallOutput(callID: callID, output: output))
             appendRunItem(.toolCallOutput(ToolCallOutputItem(
@@ -771,6 +816,12 @@ public actor Runner {
             }
 
             let target = try await handoff.invoke(contextWrapper, arguments)
+            try await callHandoffHooks(
+                hooks,
+                contextWrapper: contextWrapper,
+                sourceAgent: currentAgent,
+                targetAgent: target
+            )
             let output = handoffOutput(agentName: target.name)
             outputs.append(FunctionCallOutput(callID: callID, output: output))
             appendRunItem(.handoffOutput(HandoffOutputItem(
@@ -870,6 +921,79 @@ public actor Runner {
             }
         }
         return currentOutput
+    }
+
+    private func callAgentStartHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        input: [ModelInputItem]
+    ) async throws {
+        try await hooks?.onAgentStart?(contextWrapper, agent, input)
+        try await agent.hooks?.onStart?(contextWrapper, agent, input)
+    }
+
+    private func callAgentEndHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        output: Output
+    ) async throws {
+        try await hooks?.onAgentEnd?(contextWrapper, agent, output)
+        try await agent.hooks?.onEnd?(contextWrapper, agent, output)
+    }
+
+    private func callLLMStartHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        request: ModelRequest
+    ) async throws {
+        try await hooks?.onLLMStart?(contextWrapper, agent, request)
+        try await agent.hooks?.onLLMStart?(contextWrapper, agent, request)
+    }
+
+    private func callLLMEndHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        response: ModelResponse
+    ) async throws {
+        try await hooks?.onLLMEnd?(contextWrapper, agent, response)
+        try await agent.hooks?.onLLMEnd?(contextWrapper, agent, response)
+    }
+
+    private func callToolStartHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        tool: FunctionTool<Context>,
+        toolCall: ToolCallItem
+    ) async throws {
+        try await hooks?.onToolStart?(contextWrapper, agent, tool, toolCall)
+        try await agent.hooks?.onToolStart?(contextWrapper, agent, tool, toolCall)
+    }
+
+    private func callToolEndHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        tool: FunctionTool<Context>,
+        toolCall: ToolCallItem,
+        output: String
+    ) async throws {
+        try await hooks?.onToolEnd?(contextWrapper, agent, tool, toolCall, output)
+        try await agent.hooks?.onToolEnd?(contextWrapper, agent, tool, toolCall, output)
+    }
+
+    private func callHandoffHooks<Context: Sendable, Output: Sendable>(
+        _ hooks: RunHooks<Context, Output>?,
+        contextWrapper: RunContext<Context>,
+        sourceAgent: Agent<Context, Output>,
+        targetAgent: Agent<Context, Output>
+    ) async throws {
+        try await hooks?.onHandoff?(contextWrapper, sourceAgent, targetAgent)
+        try await sourceAgent.hooks?.onHandoff?(contextWrapper, sourceAgent, targetAgent)
     }
 
     private func appendRunItem(
