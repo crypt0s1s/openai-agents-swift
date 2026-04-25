@@ -66,10 +66,12 @@ public struct FunctionCallOutput: Sendable, Equatable {
 public enum ModelTool: Sendable, Equatable {
     case function(name: String, description: String?, parameters: JSONSchema, strict: Bool)
     case fileSearch(FileSearchTool)
+    case webSearch(WebSearchTool)
 }
 
 public enum ModelRequestInclude: Sendable, Equatable {
     case fileSearchResults
+    case webSearchActionSources
 }
 
 public struct ModelOutputFormat: Sendable, Equatable {

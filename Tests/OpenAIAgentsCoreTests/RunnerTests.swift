@@ -406,6 +406,42 @@ struct RunnerTests {
     }
 
     @Test
+    func runnerSendsWebSearchToolAndRequestedIncludeToModel() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let webSearch = WebSearchTool(searchContextSize: .high, includeSources: true)
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.webSearch(webSearch)]
+        )
+
+        _ = try await Runner().run(agent, input: "Search web", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.webSearch(webSearch)])
+        #expect(requests.first?.include == [.webSearchActionSources])
+    }
+
+    @Test
+    func runnerOmitsWebSearchIncludeWhenSourcesAreNotRequested() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.webSearch(WebSearchTool())]
+        )
+
+        _ = try await Runner().run(agent, input: "Search web", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
     func disabledFunctionToolsAreFilteredWhileFileSearchRemainsInRequest() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
@@ -447,6 +483,32 @@ struct RunnerTests {
         )
 
         let result = try await Runner().run(agent, input: "Search docs", context: ())
+
+        #expect(result.finalOutput == "Done")
+        #expect(result.toolInputGuardrailResults.isEmpty)
+        #expect(result.toolOutputGuardrailResults.isEmpty)
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_123"
+            )),
+        ])
+    }
+
+    @Test
+    func webSearchDoesNotTriggerFunctionToolUseBehaviorOrGuardrails() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [.webSearch(WebSearchTool())]
+        )
+
+        let result = try await Runner().run(agent, input: "Search web", context: ())
 
         #expect(result.finalOutput == "Done")
         #expect(result.toolInputGuardrailResults.isEmpty)

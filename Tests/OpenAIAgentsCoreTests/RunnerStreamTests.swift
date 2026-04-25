@@ -128,6 +128,27 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunSendsWebSearchToolAndRequestedIncludeToModel() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done")),
+        ])
+        let webSearch = WebSearchTool(searchContextSize: .low, includeSources: true)
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.webSearch(webSearch)]
+        )
+
+        let stream = await Runner().runStreamed(agent, input: "Search web", context: ())
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.webSearch(webSearch)])
+        #expect(requests.first?.include == [.webSearchActionSources])
+    }
+
+    @Test
     func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([

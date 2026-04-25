@@ -321,6 +321,7 @@ public actor Runner {
             try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
             let functionTools = functionTools(from: currentAgent.tools)
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
+            let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -364,8 +365,12 @@ public actor Runner {
                 conversationID: conversationID,
                 tools: enabledTools.map(modelTool)
                     + hostedFileSearchTools.map(modelTool)
+                    + hostedWebSearchTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
-                include: modelRequestInclude(from: hostedFileSearchTools),
+                include: modelRequestInclude(
+                    from: hostedFileSearchTools,
+                    webSearchTools: hostedWebSearchTools
+                ),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
             )
@@ -676,6 +681,7 @@ public actor Runner {
             try await callAgentStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, input: currentTurnInputItems)
             let functionTools = functionTools(from: currentAgent.tools)
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
+            let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -719,8 +725,12 @@ public actor Runner {
                 conversationID: conversationID,
                 tools: enabledTools.map(modelTool)
                     + hostedFileSearchTools.map(modelTool)
+                    + hostedWebSearchTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
-                include: modelRequestInclude(from: hostedFileSearchTools),
+                include: modelRequestInclude(
+                    from: hostedFileSearchTools,
+                    webSearchTools: hostedWebSearchTools
+                ),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
             )
@@ -1085,8 +1095,27 @@ public actor Runner {
         }
     }
 
-    private func modelRequestInclude(from fileSearchTools: [FileSearchTool]) -> [ModelRequestInclude] {
-        fileSearchTools.contains { $0.includeSearchResults } ? [.fileSearchResults] : []
+    private func webSearchTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [WebSearchTool] {
+        tools.compactMap { tool in
+            guard case let .webSearch(webSearchTool) = tool else {
+                return nil
+            }
+            return webSearchTool
+        }
+    }
+
+    private func modelRequestInclude(
+        from fileSearchTools: [FileSearchTool],
+        webSearchTools: [WebSearchTool]
+    ) -> [ModelRequestInclude] {
+        var include: [ModelRequestInclude] = []
+        if fileSearchTools.contains(where: \.includeSearchResults) {
+            include.append(.fileSearchResults)
+        }
+        if webSearchTools.contains(where: \.includeSources) {
+            include.append(.webSearchActionSources)
+        }
+        return include
     }
 
     private func effectiveModelSettings<Context: Sendable, Output: Sendable>(
@@ -1118,6 +1147,10 @@ public actor Runner {
 
     private func modelTool(_ tool: FileSearchTool) -> ModelTool {
         .fileSearch(tool)
+    }
+
+    private func modelTool(_ tool: WebSearchTool) -> ModelTool {
+        .webSearch(tool)
     }
 
     private func enabledHandoffs<Context: Sendable, Output: Sendable>(

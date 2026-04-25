@@ -6,6 +6,37 @@ import Testing
 @Suite
 struct AgentToolTests {
     @Test
+    func webSearchToolDefaultsAndStoresProperties() {
+        let defaults = WebSearchTool()
+        #expect(defaults.searchContextSize == .medium)
+        #expect(defaults.userLocation == nil)
+        #expect(defaults.filters == nil)
+        #expect(defaults.externalWebAccess == nil)
+        #expect(defaults.includeSources == false)
+
+        let location = WebSearchUserLocation(
+            country: "US",
+            city: "San Francisco",
+            region: "CA",
+            timezone: "America/Los_Angeles"
+        )
+        let filters = WebSearchFilters(allowedDomains: ["example.com"])
+        let configured = WebSearchTool(
+            searchContextSize: .high,
+            userLocation: location,
+            filters: filters,
+            externalWebAccess: false,
+            includeSources: true
+        )
+
+        #expect(configured.searchContextSize == .high)
+        #expect(configured.userLocation == location)
+        #expect(configured.filters == filters)
+        #expect(configured.externalWebAccess == false)
+        #expect(configured.includeSources)
+    }
+
+    @Test
     func emptyToolsLiteralUsesHostedCapableInitializer() {
         let agent = TextAgent<Void>(name: "test", model: FakeModel(), tools: [])
 

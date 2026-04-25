@@ -237,6 +237,69 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesMinimalWebSearchTool() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.webSearch(WebSearchTool(searchContextSize: .low))]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "web_search")
+        #expect(tool["search_context_size"] as? String == "low")
+        #expect(tool["user_location"] == nil)
+        #expect(tool["filters"] == nil)
+        #expect(tool["external_web_access"] == nil)
+    }
+
+    @Test
+    func requestEncodesFullWebSearchToolAndInclude() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.webSearch(WebSearchTool(
+                searchContextSize: .high,
+                userLocation: WebSearchUserLocation(
+                    country: "US",
+                    city: "San Francisco",
+                    region: "CA",
+                    timezone: "America/Los_Angeles"
+                ),
+                filters: WebSearchFilters(allowedDomains: ["example.com", "docs.example.com"]),
+                externalWebAccess: false,
+                includeSources: true
+            ))],
+            include: [.webSearchActionSources]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "web_search")
+        #expect(tool["search_context_size"] as? String == "high")
+        let location = try #require(tool["user_location"] as? [String: Any])
+        #expect(location["type"] as? String == "approximate")
+        #expect(location["country"] as? String == "US")
+        #expect(location["city"] as? String == "San Francisco")
+        #expect(location["region"] as? String == "CA")
+        #expect(location["timezone"] as? String == "America/Los_Angeles")
+        let filters = try #require(tool["filters"] as? [String: Any])
+        #expect(filters["allowed_domains"] as? [String] == ["example.com", "docs.example.com"])
+        #expect(tool["external_web_access"] as? Bool == false)
+        #expect(body["include"] as? [String] == ["web_search_call.action.sources"])
+    }
+
+    @Test
     func requestEncodesFunctionAndFileSearchToolsTogether() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Hello"))

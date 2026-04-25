@@ -117,6 +117,22 @@ public struct OpenAIResponsesModel: Model {
                 vectorStoreIDs: tool.vectorStoreIDs,
                 maxNumResults: tool.maxNumResults.map(Int64.init)
             ))
+        case let .webSearch(tool):
+            .webSearch(OpenAIResponseWebSearchTool(
+                searchContextSize: OpenAIResponseWebSearchContextSize(rawValue: tool.searchContextSize.rawValue),
+                userLocation: tool.userLocation.map { location in
+                    OpenAIResponseWebSearchUserLocation(
+                        country: location.country,
+                        city: location.city,
+                        region: location.region,
+                        timezone: location.timezone
+                    )
+                },
+                filters: tool.filters.map { filters in
+                    OpenAIResponseWebSearchFilters(allowedDomains: filters.allowedDomains)
+                },
+                externalWebAccess: tool.externalWebAccess
+            ))
         }
     }
 
@@ -124,6 +140,8 @@ public struct OpenAIResponsesModel: Model {
         switch include {
         case .fileSearchResults:
             .fileSearchCallResults
+        case .webSearchActionSources:
+            .webSearchCallActionSources
         }
     }
 
