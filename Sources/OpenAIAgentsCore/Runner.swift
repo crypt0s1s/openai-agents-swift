@@ -1,7 +1,11 @@
 import Foundation
 
 public actor Runner {
-    public init() {}
+    private let tracing: TracingConfiguration
+
+    public init(tracing: TracingConfiguration = .disabled) {
+        self.tracing = tracing
+    }
 
     public func runStreamed<Context: Sendable, Output: Sendable>(
         _ agent: Agent<Context, Output>,
@@ -197,6 +201,69 @@ public actor Runner {
             )
         }
 
+        var trace = await startTrace(name: agent.name)
+        var taskSpan = await startSpan(
+            trace: trace,
+            parentID: nil,
+            data: .task(TaskSpanData(
+                input: tracing.includeSensitiveData ? guardrailInputText(from: modelInput) : nil
+            ))
+        )
+        var taskUsage = Usage()
+        do {
+            let result = try await runValidated(
+                agent,
+                modelInput: modelInput,
+                compatibilityInput: compatibilityInput,
+                context: context,
+                maxTurns: maxTurns,
+                previousResponseID: previousResponseID,
+                session: session,
+                sessionSettings: sessionSettings,
+                modelSettings: modelSettings,
+                inputGuardrails: inputGuardrails,
+                outputGuardrails: outputGuardrails,
+                hooks: hooks,
+                trace: trace,
+                taskSpan: taskSpan,
+                taskUsage: &taskUsage
+            )
+            taskSpan.data = .task(TaskSpanData(
+                usage: taskUsage,
+                input: tracing.includeSensitiveData ? guardrailInputText(from: modelInput) : nil,
+                finalOutput: tracing.includeSensitiveData ? String(describing: result.finalOutput) : nil
+            ))
+            taskSpan = await endSpan(taskSpan)
+            trace = await endTrace(trace)
+            return result
+        } catch {
+            let spanError = SpanError(error)
+            taskSpan.error = spanError
+            taskSpan.data.usage = taskUsage
+            _ = await endSpan(taskSpan)
+            trace.error = spanError
+            _ = await endTrace(trace)
+            throw error
+        }
+    }
+
+    private func runValidated<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        modelInput: ModelInput,
+        compatibilityInput: String?,
+        context: Context,
+        maxTurns: Int,
+        previousResponseID: String?,
+        session: (any Session)?,
+        sessionSettings: SessionSettings?,
+        modelSettings: ModelSettings?,
+        inputGuardrails: [InputGuardrail<Context, Output>],
+        outputGuardrails: [OutputGuardrail<Context, Output>],
+        hooks: RunHooks<Context, Output>?,
+        trace: Trace,
+        taskSpan: Span,
+        taskUsage: inout Usage
+    ) async throws -> RunResult<Context, Output> {
         let currentInputItemsForSession = normalizedInputItems(from: modelInput)
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
@@ -224,6 +291,17 @@ public actor Runner {
         var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
 
         for turn in 0..<maxTurns {
+            var turnSpan = await startSpan(
+                trace: trace,
+                parentID: taskSpan.id,
+                data: .turn(TurnSpanData(
+                    index: turn,
+                    agentName: currentAgent.name,
+                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
+                ))
+            )
+            var turnUsage = Usage()
+            do {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
             let currentTurnInputItems = normalizedInputItems(from: nextInput)
@@ -248,10 +326,30 @@ public actor Runner {
                 modelSettings: modelSettings
             )
             try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
-            let response = try await currentAgent.model.getResponse(request)
+            var responseSpan = await startSpan(
+                trace: trace,
+                parentID: turnSpan.id,
+                data: .response(ResponseSpanData())
+            )
+            let response: ModelResponse
+            do {
+                response = try await currentAgent.model.getResponse(request)
+                responseSpan.data = .response(ResponseSpanData(
+                    responseID: response.responseID,
+                    usage: tracingUsage(from: response.usage),
+                    outputText: tracing.includeSensitiveData ? response.outputText : nil
+                ))
+                responseSpan = await endSpan(responseSpan)
+            } catch {
+                responseSpan.error = SpanError(error)
+                _ = await endSpan(responseSpan)
+                throw error
+            }
             try await callLLMEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, response: response)
             rawResponses.append(response)
             contextWrapper.usage.add(response.usage)
+            turnUsage.add(response.usage)
+            taskUsage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
                 guard turn < maxTurns - 1 else {
@@ -283,6 +381,8 @@ public actor Runner {
                     outputs: result.outputs,
                     responseID: response.responseID
                 )
+                turnSpan.data.usage = turnUsage
+                _ = await endSpan(turnSpan)
                 continue
             }
 
@@ -318,7 +418,15 @@ public actor Runner {
                 toolOutputGuardrailResults: toolOutputGuardrailResults
             )
             try await session?.addItems(currentInputItemsForSession + result.output)
+            turnSpan.data.usage = turnUsage
+            _ = await endSpan(turnSpan)
             return result
+            } catch {
+                turnSpan.error = SpanError(error)
+                turnSpan.data.usage = turnUsage
+                _ = await endSpan(turnSpan)
+                throw error
+            }
         }
 
         throw AgentError.maxTurnsExceeded
@@ -349,6 +457,73 @@ public actor Runner {
             )
         }
 
+        var trace = await startTrace(name: agent.name)
+        var taskSpan = await startSpan(
+            trace: trace,
+            parentID: nil,
+            data: .task(TaskSpanData(
+                input: tracing.includeSensitiveData ? guardrailInputText(from: modelInput) : nil
+            ))
+        )
+        var taskUsage = Usage()
+        do {
+            let result = try await runStreamedValidated(
+                agent,
+                modelInput: modelInput,
+                compatibilityInput: compatibilityInput,
+                context: context,
+                maxTurns: maxTurns,
+                previousResponseID: previousResponseID,
+                session: session,
+                sessionSettings: sessionSettings,
+                modelSettings: modelSettings,
+                inputGuardrails: inputGuardrails,
+                outputGuardrails: outputGuardrails,
+                hooks: hooks,
+                state: state,
+                continuation: continuation,
+                trace: trace,
+                taskSpan: taskSpan,
+                taskUsage: &taskUsage
+            )
+            taskSpan.data = .task(TaskSpanData(
+                usage: taskUsage,
+                input: tracing.includeSensitiveData ? guardrailInputText(from: modelInput) : nil,
+                finalOutput: tracing.includeSensitiveData ? String(describing: result.finalOutput) : nil
+            ))
+            taskSpan = await endSpan(taskSpan)
+            trace = await endTrace(trace)
+            return result
+        } catch {
+            let spanError = SpanError(error)
+            taskSpan.error = spanError
+            taskSpan.data.usage = taskUsage
+            _ = await endSpan(taskSpan)
+            trace.error = spanError
+            _ = await endTrace(trace)
+            throw error
+        }
+    }
+
+    private func runStreamedValidated<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        modelInput: ModelInput,
+        compatibilityInput: String?,
+        context: Context,
+        maxTurns: Int,
+        previousResponseID: String?,
+        session: (any Session)?,
+        sessionSettings: SessionSettings?,
+        modelSettings: ModelSettings?,
+        inputGuardrails: [InputGuardrail<Context, Output>],
+        outputGuardrails: [OutputGuardrail<Context, Output>],
+        hooks: RunHooks<Context, Output>?,
+        state: RunResultStreamState<Context, Output>,
+        continuation: AsyncThrowingStream<RunStreamEvent<Context, Output>, Error>.Continuation,
+        trace: Trace,
+        taskSpan: Span,
+        taskUsage: inout Usage
+    ) async throws -> RunResult<Context, Output> {
         let currentInputItemsForSession = normalizedInputItems(from: modelInput)
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
@@ -376,6 +551,17 @@ public actor Runner {
         var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
 
         for turn in 0..<maxTurns {
+            var turnSpan = await startSpan(
+                trace: trace,
+                parentID: taskSpan.id,
+                data: .turn(TurnSpanData(
+                    index: turn,
+                    agentName: currentAgent.name,
+                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
+                ))
+            )
+            var turnUsage = Usage()
+            do {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
             let currentTurnInputItems = normalizedInputItems(from: nextInput)
@@ -400,14 +586,34 @@ public actor Runner {
                 modelSettings: modelSettings
             )
             try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
-            let response = try await streamedResponse(
-                from: currentAgent.model,
-                request: request,
-                continuation: continuation
+            var responseSpan = await startSpan(
+                trace: trace,
+                parentID: turnSpan.id,
+                data: .response(ResponseSpanData())
             )
+            let response: ModelResponse
+            do {
+                response = try await streamedResponse(
+                    from: currentAgent.model,
+                    request: request,
+                    continuation: continuation
+                )
+                responseSpan.data = .response(ResponseSpanData(
+                    responseID: response.responseID,
+                    usage: tracingUsage(from: response.usage),
+                    outputText: tracing.includeSensitiveData ? response.outputText : nil
+                ))
+                responseSpan = await endSpan(responseSpan)
+            } catch {
+                responseSpan.error = SpanError(error)
+                _ = await endSpan(responseSpan)
+                throw error
+            }
             try await callLLMEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, response: response)
             rawResponses.append(response)
             contextWrapper.usage.add(response.usage)
+            turnUsage.add(response.usage)
+            taskUsage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
                 guard turn < maxTurns - 1 else {
@@ -446,6 +652,8 @@ public actor Runner {
                     outputs: result.outputs,
                     responseID: response.responseID
                 )
+                turnSpan.data.usage = turnUsage
+                _ = await endSpan(turnSpan)
                 continue
             }
 
@@ -485,7 +693,15 @@ public actor Runner {
                 toolInputGuardrailResults: toolInputGuardrailResults,
                 toolOutputGuardrailResults: toolOutputGuardrailResults
             )
+            turnSpan.data.usage = turnUsage
+            _ = await endSpan(turnSpan)
             return result
+            } catch {
+                turnSpan.error = SpanError(error)
+                turnSpan.data.usage = turnUsage
+                _ = await endSpan(turnSpan)
+                throw error
+            }
         }
 
         throw AgentError.maxTurnsExceeded
@@ -1079,6 +1295,66 @@ public actor Runner {
             return nil
         }
         return value
+    }
+
+    private func startTrace(name: String) async -> Trace {
+        let trace = Trace(name: name)
+        guard tracing.isEnabled else {
+            return trace
+        }
+        for processor in tracing.processors {
+            do {
+                try await processor.onTraceStart(trace)
+            } catch {}
+        }
+        return trace
+    }
+
+    private func endTrace(_ trace: Trace) async -> Trace {
+        var endedTrace = trace
+        endedTrace.endedAt = Date()
+        guard tracing.isEnabled else {
+            return endedTrace
+        }
+        for processor in tracing.processors {
+            do {
+                try await processor.onTraceEnd(endedTrace)
+            } catch {}
+        }
+        return endedTrace
+    }
+
+    private func startSpan(trace: Trace, parentID: String?, data: SpanData) async -> Span {
+        let span = Span(traceID: trace.id, parentID: parentID, data: data)
+        guard tracing.isEnabled else {
+            return span
+        }
+        for processor in tracing.processors {
+            do {
+                try await processor.onSpanStart(span)
+            } catch {}
+        }
+        return span
+    }
+
+    private func endSpan(_ span: Span) async -> Span {
+        var endedSpan = span
+        endedSpan.endedAt = Date()
+        guard tracing.isEnabled else {
+            return endedSpan
+        }
+        for processor in tracing.processors {
+            do {
+                try await processor.onSpanEnd(endedSpan)
+            } catch {}
+        }
+        return endedSpan
+    }
+
+    private func tracingUsage(from usage: Usage) -> Usage {
+        var normalizedUsage = Usage()
+        normalizedUsage.add(usage)
+        return normalizedUsage
     }
 
     private func handoffOutput(agentName: String) -> String {
