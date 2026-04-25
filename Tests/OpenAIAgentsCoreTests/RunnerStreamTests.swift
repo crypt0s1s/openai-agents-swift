@@ -88,6 +88,43 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunResolvesDynamicPromptForModelRequestAndLLMStart() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let recorder = StreamInstructionRecorder()
+        let hooks = RunHooks<String, String>(
+            onLLMStart: { _, _, request in
+                await recorder.append("hook:\(request.prompt?.id ?? "nil")")
+            }
+        )
+        let agent = TextAgent<String>(
+            name: "streamed",
+            dynamicPrompt: { context, agent in
+                let prompt = Prompt(id: "pmpt_streamed", variables: [
+                    "value": .string("\(context.context):\(agent.name)"),
+                ])
+                await recorder.append("resolver:\(prompt.id)")
+                return prompt
+            },
+            model: model
+        )
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: "ctx", hooks: hooks)
+
+        _ = try await collect(stream)
+
+        #expect(await recorder.values == [
+            "resolver:pmpt_streamed",
+            "hook:pmpt_streamed",
+        ])
+        let requests = await model.requests
+        #expect(requests.first?.prompt == Prompt(id: "pmpt_streamed", variables: [
+            "value": .string("ctx:streamed"),
+        ]))
+    }
+
+    @Test
     func streamedRunForwardsConversationIDIntoModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([

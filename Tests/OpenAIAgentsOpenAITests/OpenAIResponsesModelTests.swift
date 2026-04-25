@@ -46,6 +46,30 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestMapsPromptToResponsesCreate() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(
+                id: "pmpt_123",
+                version: "1",
+                variables: ["city": .string("Sydney")]
+            ),
+            input: .text("Hello")
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let prompt = try #require(body["prompt"] as? [String: Any])
+        #expect(prompt["id"] as? String == "pmpt_123")
+        #expect(prompt["version"] as? String == "1")
+        #expect(prompt["variables"] as? [String: String] == ["city": "Sydney"])
+        #expect(body["prompt_id"] == nil)
+    }
+
+    @Test
     func requestOmitsPreviousResponseIDWhenConversationIDExists() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Hello"))
@@ -81,6 +105,32 @@ struct OpenAIResponsesModelTests {
         let body = try requestObject(from: try #require(transport.requests.first))
         #expect(body["conversation"] as? String == "conv_123")
         #expect(body["previous_response_id"] == nil)
+        #expect(body["stream"] as? Bool == true)
+    }
+
+    @Test
+    func streamingRequestMapsPromptToResponsesCreate() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            OpenAIStreamChunk(data: Data(#"{"type":"response.completed","response":{"id":"resp_123","output_text":"Hello"}}"#.utf8)),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        for try await _ in model.streamResponse(ModelRequest(
+            prompt: Prompt(
+                id: "pmpt_123",
+                version: "1",
+                variables: ["city": .string("Sydney")]
+            ),
+            input: .text("Hello")
+        )) {}
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let prompt = try #require(body["prompt"] as? [String: Any])
+        #expect(prompt["id"] as? String == "pmpt_123")
+        #expect(prompt["version"] as? String == "1")
+        #expect(prompt["variables"] as? [String: String] == ["city": "Sydney"])
         #expect(body["stream"] as? Bool == true)
     }
 
@@ -372,6 +422,7 @@ struct OpenAIResponsesModelTests {
         let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
 
         _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_tools", variables: ["city": .string("Sydney")]),
             input: .text("Hello"),
             tools: [
                 .function(
@@ -391,6 +442,8 @@ struct OpenAIResponsesModelTests {
         #expect(tools[0]["name"] as? String == "get_weather")
         #expect(tools[1]["type"] as? String == "file_search")
         #expect(tools[1]["vector_store_ids"] as? [String] == ["vs_123"])
+        let prompt = try #require(body["prompt"] as? [String: Any])
+        #expect(prompt["id"] as? String == "pmpt_tools")
     }
 
     @Test

@@ -96,6 +96,7 @@ public struct ModelOutputFormat: Sendable, Equatable {
 
 public struct ModelRequest: Sendable, Equatable {
     public let systemInstructions: String?
+    public let prompt: Prompt?
     public let input: ModelInput
     public let previousResponseID: String?
     public let conversationID: String?
@@ -106,6 +107,7 @@ public struct ModelRequest: Sendable, Equatable {
 
     public init(
         systemInstructions: String? = nil,
+        prompt: Prompt? = nil,
         input: ModelInput,
         previousResponseID: String? = nil,
         conversationID: String? = nil,
@@ -115,6 +117,7 @@ public struct ModelRequest: Sendable, Equatable {
         modelSettings: ModelSettings = ModelSettings()
     ) {
         self.systemInstructions = systemInstructions
+        self.prompt = prompt
         self.input = input
         self.previousResponseID = previousResponseID
         self.conversationID = conversationID
@@ -126,6 +129,7 @@ public struct ModelRequest: Sendable, Equatable {
 
     public init(
         systemInstructions: String? = nil,
+        prompt: Prompt? = nil,
         input: String,
         previousResponseID: String? = nil,
         conversationID: String? = nil,
@@ -136,6 +140,7 @@ public struct ModelRequest: Sendable, Equatable {
     ) {
         self.init(
             systemInstructions: systemInstructions,
+            prompt: prompt,
             input: .text(input),
             previousResponseID: previousResponseID,
             conversationID: conversationID,

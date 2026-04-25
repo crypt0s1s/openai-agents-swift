@@ -155,6 +155,79 @@ struct RunnerTests {
     }
 
     @Test
+    func staticPromptReachesModelRequestWithInstructions() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let prompt = Prompt(id: "pmpt_static", version: "1", variables: ["city": .string("Sydney")])
+        let agent = TextAgent<Void>(
+            name: "test",
+            instructions: "Be brief.",
+            prompt: prompt,
+            model: model
+        )
+
+        _ = try await Runner().run(agent, input: "Hi", context: ())
+
+        let request = try #require(await model.requests.first)
+        #expect(request.systemInstructions == "Be brief.")
+        #expect(request.prompt == prompt)
+    }
+
+    @Test
+    func dynamicPromptReceivesCurrentContextAndAgent() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let recorder = InstructionRecorder()
+        let agent = TextAgent<String>(
+            name: "dynamic",
+            dynamicPrompt: { context, agent in
+                await recorder.append("\(context.context):\(agent.name)")
+                return Prompt(id: "pmpt_dynamic", variables: ["value": .string(context.context)])
+            },
+            model: model
+        )
+
+        _ = try await Runner().run(agent, input: "Hi", context: "ctx")
+
+        #expect(await recorder.values == ["ctx:dynamic"])
+        let request = try #require(await model.requests.first)
+        #expect(request.prompt == Prompt(id: "pmpt_dynamic", variables: ["value": .string("ctx")]))
+    }
+
+    @Test
+    func dynamicPromptResolvesOncePerModelTurnAfterToolOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let recorder = InstructionRecorder()
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicPrompt: { _, agent in
+                let count = await recorder.count + 1
+                await recorder.append("\(agent.name) turn \(count)")
+                return Prompt(id: "pmpt_dynamic", variables: ["turn": .string("\(count)")])
+            },
+            model: model,
+            functionTools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        #expect(await recorder.values == ["test turn 1", "test turn 2"])
+        let requests = await model.requests
+        #expect(requests.map(\.prompt) == [
+            Prompt(id: "pmpt_dynamic", variables: ["turn": .string("1")]),
+            Prompt(id: "pmpt_dynamic", variables: ["turn": .string("2")]),
+        ])
+    }
+
+    @Test
     func handoffTargetTurnResolvesTargetDynamicInstructions() async throws {
         let sourceModel = FakeModel(responses: [
             ModelResponse(
@@ -217,6 +290,29 @@ struct RunnerTests {
     }
 
     @Test
+    func throwingDynamicPromptPreventsLLMStartAndModelInvocation() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "unused"),
+        ])
+        let recorder = InstructionRecorder()
+        let hooks = RunHooks<Void, String>(
+            onLLMStart: { _, _, _ in await recorder.append("llmStart") }
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicPrompt: { _, _ in throw DynamicInstructionError() },
+            model: model
+        )
+
+        await #expect(throws: DynamicInstructionError.self) {
+            _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
+        }
+
+        #expect(await model.responseCount == 0)
+        #expect(await recorder.values.isEmpty)
+    }
+
+    @Test
     func llmStartHookSeesResolvedDynamicInstructions() async throws {
         let model = FakeModel(responses: [
             ModelResponse(outputText: "Hello"),
@@ -236,6 +332,28 @@ struct RunnerTests {
         _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
 
         #expect(await recorder.values == ["Resolved instructions."])
+    }
+
+    @Test
+    func llmStartHookSeesResolvedDynamicPrompt() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let recorder = InstructionRecorder()
+        let hooks = RunHooks<Void, String>(
+            onLLMStart: { _, _, request in
+                await recorder.append(request.prompt?.id ?? "nil")
+            }
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicPrompt: { _, _ in Prompt(id: "pmpt_resolved") },
+            model: model
+        )
+
+        _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
+
+        #expect(await recorder.values == ["pmpt_resolved"])
     }
 
     @Test

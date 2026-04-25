@@ -55,6 +55,7 @@ public struct OpenAIResponsesModel: Model {
             model: model,
             input: openAIInput(from: request.input),
             instructions: request.systemInstructions,
+            prompt: openAIPrompt(from: request.prompt),
             previousResponseID: request.conversationID == nil ? request.previousResponseID : nil,
             conversation: request.conversationID,
             tools: request.tools.map(openAITool),
@@ -66,6 +67,22 @@ public struct OpenAIResponsesModel: Model {
             temperature: request.modelSettings.temperature,
             topP: request.modelSettings.topP,
             store: request.modelSettings.store
+        )
+    }
+
+    private func openAIPrompt(from prompt: Prompt?) -> OpenAIResponsePrompt? {
+        guard let prompt else {
+            return nil
+        }
+        return OpenAIResponsePrompt(
+            id: prompt.id,
+            version: prompt.version,
+            variables: prompt.variables.mapValues { variable in
+                switch variable {
+                case let .string(value):
+                    value
+                }
+            }
         )
     }
 

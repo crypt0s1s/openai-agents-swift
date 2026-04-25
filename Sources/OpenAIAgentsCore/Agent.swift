@@ -9,8 +9,10 @@ public enum ToolUseBehavior: Sendable, Equatable {
 public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     internal let identity: UUID
     internal let instructionResolver: AgentInstructions<Context, Output>
+    internal let promptResolver: AgentPrompt<Context, Output>
     public let name: String
     public let instructions: String?
+    public let prompt: Prompt?
     public let model: any Model
     public let modelSettings: ModelSettings?
     public let resetToolChoice: Bool
@@ -26,6 +28,8 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -40,8 +44,10 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     ) {
         identity = UUID()
         instructionResolver = AgentInstructions(staticInstructions: instructions)
+        promptResolver = AgentPrompt(staticPrompt: prompt, dynamicPrompt: dynamicPrompt)
         self.name = name
         self.instructions = instructions
+        self.prompt = prompt
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice
@@ -61,6 +67,8 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
             RunContext<Context>,
             Agent<Context, Output>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -75,8 +83,10 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     ) {
         identity = UUID()
         instructionResolver = AgentInstructions(dynamicInstructions)
+        promptResolver = AgentPrompt(staticPrompt: prompt, dynamicPrompt: dynamicPrompt)
         self.name = name
         instructions = nil
+        self.prompt = prompt
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice
@@ -96,6 +106,8 @@ public extension Agent {
     init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -111,6 +123,8 @@ public extension Agent {
         self.init(
             name: name,
             instructions: instructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -132,6 +146,8 @@ public extension Agent {
             RunContext<Context>,
             Agent<Context, Output>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -147,6 +163,8 @@ public extension Agent {
         self.init(
             name: name,
             dynamicInstructions: dynamicInstructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -164,6 +182,8 @@ public extension Agent {
     init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -179,6 +199,8 @@ public extension Agent {
         self.init(
             name: name,
             instructions: instructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -199,6 +221,8 @@ public extension Agent {
             RunContext<Context>,
             Agent<Context, Output>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -214,6 +238,8 @@ public extension Agent {
         self.init(
             name: name,
             dynamicInstructions: dynamicInstructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -253,6 +279,29 @@ internal struct AgentInstructions<Context: Sendable, Output: Sendable>: Sendable
     }
 }
 
+internal struct AgentPrompt<Context: Sendable, Output: Sendable>: Sendable {
+    private let staticPrompt: Prompt?
+    private let dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)?
+
+    init(
+        staticPrompt: Prompt?,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> Prompt?)?
+    ) {
+        self.staticPrompt = staticPrompt
+        self.dynamicPrompt = dynamicPrompt
+    }
+
+    func resolve(
+        context: RunContext<Context>,
+        agent: Agent<Context, Output>
+    ) async throws -> Prompt? {
+        if let dynamicPrompt {
+            return try await dynamicPrompt(context, agent)
+        }
+        return staticPrompt
+    }
+}
+
 public typealias TextAgent<Context: Sendable> = Agent<Context, String>
 
 public extension Agent where Output == String {
@@ -260,6 +309,8 @@ public extension Agent where Output == String {
     init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -274,6 +325,8 @@ public extension Agent where Output == String {
         self.init(
             name: name,
             instructions: instructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -294,6 +347,8 @@ public extension Agent where Output == String {
             RunContext<Context>,
             Agent<Context, String>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -308,6 +363,8 @@ public extension Agent where Output == String {
         self.init(
             name: name,
             dynamicInstructions: dynamicInstructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -324,6 +381,8 @@ public extension Agent where Output == String {
     init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -338,6 +397,8 @@ public extension Agent where Output == String {
         self.init(
             name: name,
             instructions: instructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -357,6 +418,8 @@ public extension Agent where Output == String {
             RunContext<Context>,
             Agent<Context, String>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -371,6 +434,8 @@ public extension Agent where Output == String {
         self.init(
             name: name,
             dynamicInstructions: dynamicInstructions,
+            prompt: prompt,
+            dynamicPrompt: dynamicPrompt,
             model: model,
             modelSettings: modelSettings,
             resetToolChoice: resetToolChoice,
@@ -387,6 +452,8 @@ public extension Agent where Output == String {
     init(
         name: String,
         instructions: String? = nil,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -400,8 +467,10 @@ public extension Agent where Output == String {
     ) {
         identity = UUID()
         instructionResolver = AgentInstructions(staticInstructions: instructions)
+        promptResolver = AgentPrompt(staticPrompt: prompt, dynamicPrompt: dynamicPrompt)
         self.name = name
         self.instructions = instructions
+        self.prompt = prompt
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice
@@ -421,6 +490,8 @@ public extension Agent where Output == String {
             RunContext<Context>,
             Agent<Context, String>
         ) async throws -> String?,
+        prompt: Prompt? = nil,
+        dynamicPrompt: (@Sendable (RunContext<Context>, Agent<Context, String>) async throws -> Prompt?)? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
@@ -434,8 +505,10 @@ public extension Agent where Output == String {
     ) {
         identity = UUID()
         instructionResolver = AgentInstructions(dynamicInstructions)
+        promptResolver = AgentPrompt(staticPrompt: prompt, dynamicPrompt: dynamicPrompt)
         self.name = name
         instructions = nil
+        self.prompt = prompt
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice

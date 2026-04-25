@@ -359,8 +359,13 @@ public actor Runner {
                 context: contextWrapper,
                 agent: currentAgent
             )
+            let prompt = try await currentAgent.promptResolver.resolve(
+                context: contextWrapper,
+                agent: currentAgent
+            )
             let request = ModelRequest(
                 systemInstructions: systemInstructions,
+                prompt: prompt,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 conversationID: conversationID,
@@ -721,8 +726,13 @@ public actor Runner {
                 context: contextWrapper,
                 agent: currentAgent
             )
+            let prompt = try await currentAgent.promptResolver.resolve(
+                context: contextWrapper,
+                agent: currentAgent
+            )
             let request = ModelRequest(
                 systemInstructions: systemInstructions,
+                prompt: prompt,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 conversationID: conversationID,
