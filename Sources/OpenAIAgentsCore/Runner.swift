@@ -9,6 +9,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
     ) -> RunResultStream<Context, Output> {
@@ -22,6 +23,7 @@ public actor Runner {
                         context: context,
                         maxTurns: maxTurns,
                         previousResponseID: previousResponseID,
+                        modelSettings: modelSettings,
                         inputGuardrails: inputGuardrails,
                         outputGuardrails: outputGuardrails,
                         state: state,
@@ -48,6 +50,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
     ) async throws -> RunResult<Context, Output> {
@@ -82,7 +85,8 @@ public actor Runner {
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
-                outputFormat: outputFormat
+                outputFormat: outputFormat,
+                modelSettings: effectiveModelSettings(for: currentAgent, overriding: modelSettings)
             ))
             rawResponses.append(response)
 
@@ -146,6 +150,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
         outputGuardrails: [OutputGuardrail<Context, Output>],
         state: RunResultStreamState<Context, Output>,
@@ -184,7 +189,8 @@ public actor Runner {
                     input: nextInput,
                     previousResponseID: nextPreviousResponseID,
                     tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
-                    outputFormat: outputFormat
+                    outputFormat: outputFormat,
+                    modelSettings: effectiveModelSettings(for: currentAgent, overriding: modelSettings)
                 ),
                 continuation: continuation
             )
@@ -363,6 +369,13 @@ public actor Runner {
             }
         }
         return enabled
+    }
+
+    private func effectiveModelSettings<Context: Sendable, Output: Sendable>(
+        for agent: Agent<Context, Output>,
+        overriding runModelSettings: ModelSettings?
+    ) -> ModelSettings {
+        (agent.modelSettings ?? ModelSettings()).resolved(overriding: runModelSettings)
     }
 
     private func modelTool<Context: Sendable>(_ tool: FunctionTool<Context>) -> ModelTool {

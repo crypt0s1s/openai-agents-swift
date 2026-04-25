@@ -57,7 +57,13 @@ public struct OpenAIResponsesModel: Model {
             instructions: request.systemInstructions,
             previousResponseID: request.previousResponseID,
             tools: request.tools.map(openAITool),
-            text: openAITextConfig(from: request.outputFormat)
+            toolChoice: openAIToolChoice(from: request.modelSettings.toolChoice),
+            text: openAITextConfig(from: request.outputFormat),
+            maxOutputTokens: request.modelSettings.maxTokens,
+            parallelToolCalls: request.modelSettings.parallelToolCalls,
+            temperature: request.modelSettings.temperature,
+            topP: request.modelSettings.topP,
+            store: request.modelSettings.store
         )
     }
 
@@ -84,6 +90,21 @@ public struct OpenAIResponsesModel: Model {
                 description: description,
                 strict: strict
             ))
+        }
+    }
+
+    private func openAIToolChoice(from toolChoice: ModelToolChoice?) -> OpenAIResponseToolChoice? {
+        switch toolChoice {
+        case nil:
+            nil
+        case .some(.auto):
+            .auto
+        case .some(.none):
+            OpenAIResponseToolChoice.none
+        case .some(.required):
+            .required
+        case let .some(.function(name)):
+            .function(name: name)
         }
     }
 

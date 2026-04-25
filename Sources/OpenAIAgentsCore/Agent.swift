@@ -2,6 +2,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public let name: String
     public let instructions: String?
     public let model: any Model
+    public let modelSettings: ModelSettings?
     public let tools: [FunctionTool<Context>]
     public let handoffDescription: String?
     public let handoffs: [Handoff<Context, Output>]
@@ -13,6 +14,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         name: String,
         instructions: String? = nil,
         model: any Model,
+        modelSettings: ModelSettings? = nil,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
@@ -23,6 +25,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.name = name
         self.instructions = instructions
         self.model = model
+        self.modelSettings = modelSettings
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
@@ -39,6 +42,7 @@ public extension Agent where Output == String {
         name: String,
         instructions: String? = nil,
         model: any Model,
+        modelSettings: ModelSettings? = nil,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
@@ -48,6 +52,7 @@ public extension Agent where Output == String {
         self.name = name
         self.instructions = instructions
         self.model = model
+        self.modelSettings = modelSettings
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs

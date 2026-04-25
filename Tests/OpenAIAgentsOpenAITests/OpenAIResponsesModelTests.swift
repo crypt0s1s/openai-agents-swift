@@ -188,6 +188,84 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesSupportedModelSettingsAndOmitsNilFields() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(
+                temperature: 0.4,
+                topP: 0.92,
+                maxTokens: 512,
+                parallelToolCalls: true,
+                toolChoice: .function(name: "get_weather"),
+                store: false
+            )
+        ))
+        _ = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        let configuredBody = try requestObject(from: try #require(transport.requests.first))
+        #expect(configuredBody["temperature"] as? Double == 0.4)
+        #expect(configuredBody["top_p"] as? Double == 0.92)
+        #expect(configuredBody["max_output_tokens"] as? Int == 512)
+        #expect(configuredBody["parallel_tool_calls"] as? Bool == true)
+        #expect(configuredBody["store"] as? Bool == false)
+        let toolChoice = try #require(configuredBody["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "function")
+        #expect(toolChoice["name"] as? String == "get_weather")
+
+        let defaultBody = try requestObject(from: try #require(transport.requests.last))
+        #expect(defaultBody["temperature"] == nil)
+        #expect(defaultBody["top_p"] == nil)
+        #expect(defaultBody["max_output_tokens"] == nil)
+        #expect(defaultBody["parallel_tool_calls"] == nil)
+        #expect(defaultBody["tool_choice"] == nil)
+        #expect(defaultBody["store"] == nil)
+    }
+
+    @Test(arguments: [
+        (ModelToolChoice.auto, "auto"),
+        (ModelToolChoice.none, "none"),
+        (ModelToolChoice.required, "required"),
+    ])
+    func requestEncodesScalarToolChoices(toolChoice: ModelToolChoice, expected: String) async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: toolChoice)
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["tool_choice"] as? String == expected)
+    }
+
+    @Test
+    func requestEncodesFunctionToolChoice() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .function(name: "lookup"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "function")
+        #expect(toolChoice["name"] as? String == "lookup")
+    }
+
+    @Test
     func responseOutputFunctionCallsMapToModelResponse() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(OpenAIHTTPResponse(

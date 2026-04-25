@@ -55,6 +55,44 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunPassesResolvedModelSettingsToStreamResponse() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(
+                temperature: 0.2,
+                topP: 0.8,
+                maxTokens: 128,
+                parallelToolCalls: false,
+                toolChoice: .auto,
+                store: true
+            )
+        )
+        let stream = await Runner().runStreamed(
+            agent,
+            input: "Hi",
+            context: (),
+            modelSettings: ModelSettings(topP: 0.95, toolChoice: .function(name: "lookup"))
+        )
+
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.modelSettings == ModelSettings(
+            temperature: 0.2,
+            topP: 0.95,
+            maxTokens: 128,
+            parallelToolCalls: false,
+            toolChoice: .function(name: "lookup"),
+            store: true
+        ))
+    }
+
+    @Test
     func outputGuardrailTripwireThrowsDuringFinalization() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([

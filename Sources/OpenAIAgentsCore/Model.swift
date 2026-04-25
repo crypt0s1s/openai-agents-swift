@@ -85,19 +85,22 @@ public struct ModelRequest: Sendable, Equatable {
     public let previousResponseID: String?
     public let tools: [ModelTool]
     public let outputFormat: ModelOutputFormat?
+    public let modelSettings: ModelSettings
 
     public init(
         systemInstructions: String? = nil,
         input: ModelInput,
         previousResponseID: String? = nil,
         tools: [ModelTool] = [],
-        outputFormat: ModelOutputFormat? = nil
+        outputFormat: ModelOutputFormat? = nil,
+        modelSettings: ModelSettings = ModelSettings()
     ) {
         self.systemInstructions = systemInstructions
         self.input = input
         self.previousResponseID = previousResponseID
         self.tools = tools
         self.outputFormat = outputFormat
+        self.modelSettings = modelSettings
     }
 
     public init(
@@ -105,14 +108,16 @@ public struct ModelRequest: Sendable, Equatable {
         input: String,
         previousResponseID: String? = nil,
         tools: [ModelTool] = [],
-        outputFormat: ModelOutputFormat? = nil
+        outputFormat: ModelOutputFormat? = nil,
+        modelSettings: ModelSettings = ModelSettings()
     ) {
         self.init(
             systemInstructions: systemInstructions,
             input: .text(input),
             previousResponseID: previousResponseID,
             tools: tools,
-            outputFormat: outputFormat
+            outputFormat: outputFormat,
+            modelSettings: modelSettings
         )
     }
 }

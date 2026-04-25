@@ -59,6 +59,62 @@ struct RunnerTests {
     }
 
     @Test
+    func agentModelSettingsArePassedToModelRequest() async throws {
+        let settings = ModelSettings(
+            temperature: 0.2,
+            topP: 0.9,
+            maxTokens: 128,
+            parallelToolCalls: true,
+            toolChoice: .function(name: "get_weather"),
+            store: false
+        )
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model, modelSettings: settings)
+        let runner = Runner()
+
+        _ = try await runner.run(agent, input: "Hello", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.modelSettings == settings)
+    }
+
+    @Test
+    func runLevelModelSettingsOverrideNonNilFieldsAndInheritNilFields() async throws {
+        let agentSettings = ModelSettings(
+            temperature: 0.2,
+            topP: 0.8,
+            maxTokens: 128,
+            parallelToolCalls: false,
+            toolChoice: .auto,
+            store: true
+        )
+        let runSettings = ModelSettings(
+            temperature: 0.7,
+            maxTokens: 256,
+            toolChoice: .required
+        )
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model, modelSettings: agentSettings)
+        let runner = Runner()
+
+        _ = try await runner.run(agent, input: "Hello", context: (), modelSettings: runSettings)
+
+        let requests = await model.requests
+        #expect(requests.first?.modelSettings == ModelSettings(
+            temperature: 0.7,
+            topP: 0.8,
+            maxTokens: 256,
+            parallelToolCalls: false,
+            toolChoice: .required,
+            store: true
+        ))
+    }
+
+    @Test
     func runnerInvokesOneToolThenReturnsFinalText() async throws {
         let model = FakeModel(responses: [
             ModelResponse(
@@ -555,6 +611,71 @@ struct RunnerTests {
             ),
         ])
         #expect(targetRequests[0].outputFormat == answerOutputFormat)
+    }
+
+    @Test
+    func handoffTurnRecomputesModelSettingsFromTargetAgentAndSameRunOverride() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(
+            name: "Target",
+            model: targetModel,
+            modelSettings: ModelSettings(
+                temperature: 0.3,
+                topP: 0.7,
+                maxTokens: 200,
+                parallelToolCalls: true,
+                toolChoice: ModelToolChoice.none,
+                store: false
+            )
+        )
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            modelSettings: ModelSettings(
+                temperature: 0.1,
+                topP: 0.5,
+                maxTokens: 100,
+                parallelToolCalls: false,
+                toolChoice: .auto,
+                store: true
+            ),
+            handoffs: [Handoff(agent: target)]
+        )
+        let runner = Runner()
+
+        _ = try await runner.run(
+            source,
+            input: "Transfer",
+            context: (),
+            modelSettings: ModelSettings(temperature: 0.9, toolChoice: .required)
+        )
+
+        let sourceRequests = await sourceModel.requests
+        #expect(sourceRequests.first?.modelSettings == ModelSettings(
+            temperature: 0.9,
+            topP: 0.5,
+            maxTokens: 100,
+            parallelToolCalls: false,
+            toolChoice: .required,
+            store: true
+        ))
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.first?.modelSettings == ModelSettings(
+            temperature: 0.9,
+            topP: 0.7,
+            maxTokens: 200,
+            parallelToolCalls: true,
+            toolChoice: .required,
+            store: false
+        ))
     }
 
     @Test
