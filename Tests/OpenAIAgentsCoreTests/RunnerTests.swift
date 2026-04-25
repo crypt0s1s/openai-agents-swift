@@ -143,6 +143,153 @@ struct RunnerTests {
     }
 
     @Test
+    func agentResetToolChoiceDefaultsToTrueAndCanBeDisabled() {
+        let model = FakeModel()
+        let defaultAgent = TextAgent<Void>(name: "default", model: model)
+        let explicitAgent = TextAgent<Void>(name: "explicit", model: model, resetToolChoice: false)
+
+        #expect(defaultAgent.resetToolChoice)
+        #expect(!explicitAgent.resetToolChoice)
+    }
+
+    @Test
+    func requiredToolChoiceResetsAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: .required),
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [.required, nil])
+    }
+
+    @Test
+    func functionToolChoiceResetsAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: .function(name: "get_weather")),
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [.function(name: "get_weather"), nil])
+    }
+
+    @Test
+    func disabledResetToolChoicePreservesToolChoiceAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: .required),
+            resetToolChoice: false,
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [.required, .required])
+    }
+
+    @Test
+    func noneToolChoiceIsPreservedAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: ModelToolChoice.none),
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [ModelToolChoice.none, ModelToolChoice.none])
+    }
+
+    @Test
+    func autoToolChoiceResetsAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: .auto),
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [.auto, nil])
+    }
+
+    @Test
+    func runLevelToolChoiceResetsAfterFunctionToolUse() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [weatherTool(output: "sunny")]
+        )
+        let runSettings = ModelSettings(temperature: 0.4, toolChoice: .required)
+
+        _ = try await Runner().run(agent, input: "Weather?", context: (), modelSettings: runSettings)
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings) == [
+            ModelSettings(temperature: 0.4, toolChoice: .required),
+            ModelSettings(temperature: 0.4),
+        ])
+        #expect(runSettings.toolChoice == .required)
+    }
+
+    @Test
     func runnerInvokesOneToolThenReturnsFinalText() async throws {
         let model = FakeModel(responses: [
             ModelResponse(
@@ -792,6 +939,56 @@ struct RunnerTests {
     }
 
     @Test
+    func handoffMarksSourceAgentToolChoiceForLaterResetInSameRun() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_3", outputText: "Source answer"),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_2",
+                functionCalls: [FunctionCall(callID: "call_2", name: "transfer_to_source", arguments: "{}")]
+            ),
+        ])
+        let sourceBox = AgentBox<Void, String>()
+        let target = TextAgent<Void>(
+            name: "Source",
+            model: targetModel,
+            handoffs: [
+                Handoff(
+                    toolName: "transfer_to_source",
+                    toolDescription: "Transfer to source.",
+                    agentName: "Source",
+                    isEnabled: { _, _ in true }
+                ) { _, _ in
+                    try await sourceBox.agent()
+                },
+            ]
+        )
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target, toolName: "transfer_to_target")]
+        )
+        await sourceBox.set(source)
+
+        _ = try await Runner().run(
+            source,
+            input: "Transfer",
+            context: (),
+            modelSettings: ModelSettings(toolChoice: .required)
+        )
+
+        let sourceRequests = await sourceModel.requests
+        #expect(sourceRequests.map(\.modelSettings.toolChoice) == [.required, nil])
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.map(\.modelSettings.toolChoice) == [.required])
+    }
+
+    @Test
     func multipleHandoffsAcceptsFirstAndBalancesIgnoredCalls() async throws {
         let sourceModel = FakeModel(responses: [
             ModelResponse(
@@ -1261,3 +1458,20 @@ private actor ToolRecorder {
 }
 
 private struct TestToolError: Error {}
+
+private actor AgentBox<Context: Sendable, Output: Sendable> {
+    private var storedAgent: Agent<Context, Output>?
+
+    func set(_ agent: Agent<Context, Output>) {
+        storedAgent = agent
+    }
+
+    func agent() throws -> Agent<Context, Output> {
+        guard let storedAgent else {
+            throw MissingAgentError()
+        }
+        return storedAgent
+    }
+}
+
+private struct MissingAgentError: Error {}

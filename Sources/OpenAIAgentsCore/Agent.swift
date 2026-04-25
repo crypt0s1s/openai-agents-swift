@@ -1,8 +1,12 @@
+import Foundation
+
 public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
+    internal let identity: UUID
     public let name: String
     public let instructions: String?
     public let model: any Model
     public let modelSettings: ModelSettings?
+    public let resetToolChoice: Bool
     public let tools: [FunctionTool<Context>]
     public let handoffDescription: String?
     public let handoffs: [Handoff<Context, Output>]
@@ -15,6 +19,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         instructions: String? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
@@ -22,10 +27,12 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         outputGuardrails: [OutputGuardrail<Context, Output>] = [],
         outputSchema: OutputSchema<Output>
     ) {
+        identity = UUID()
         self.name = name
         self.instructions = instructions
         self.model = model
         self.modelSettings = modelSettings
+        self.resetToolChoice = resetToolChoice
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
@@ -43,16 +50,19 @@ public extension Agent where Output == String {
         instructions: String? = nil,
         model: any Model,
         modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
         inputGuardrails: [InputGuardrail<Context, String>] = [],
         outputGuardrails: [OutputGuardrail<Context, String>] = []
     ) {
+        identity = UUID()
         self.name = name
         self.instructions = instructions
         self.model = model
         self.modelSettings = modelSettings
+        self.resetToolChoice = resetToolChoice
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs

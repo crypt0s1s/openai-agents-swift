@@ -208,6 +208,7 @@ public actor Runner {
         var nextInput = preparedModelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
+        var agentsWithResettableToolUse: Set<UUID> = []
 
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
@@ -218,13 +219,18 @@ public actor Runner {
                 currentAgent: currentAgent,
                 contextWrapper: contextWrapper
             )
+            let modelSettings = effectiveModelSettings(
+                for: currentAgent,
+                overriding: modelSettings,
+                agentsWithResettableToolUse: agentsWithResettableToolUse
+            )
             let response = try await currentAgent.model.getResponse(ModelRequest(
                 systemInstructions: currentAgent.instructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                 outputFormat: outputFormat,
-                modelSettings: effectiveModelSettings(for: currentAgent, overriding: modelSettings)
+                modelSettings: modelSettings
             ))
             rawResponses.append(response)
 
@@ -242,6 +248,9 @@ public actor Runner {
                     responseID: response.responseID,
                     newItems: &newItems
                 )
+                if result.usedResettableTool {
+                    agentsWithResettableToolUse.insert(currentAgent.identity)
+                }
                 if let targetAgent = result.targetAgent {
                     currentAgent = targetAgent
                 }
@@ -335,6 +344,7 @@ public actor Runner {
         var nextInput = preparedModelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
+        var agentsWithResettableToolUse: Set<UUID> = []
 
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
@@ -345,6 +355,11 @@ public actor Runner {
                 currentAgent: currentAgent,
                 contextWrapper: contextWrapper
             )
+            let modelSettings = effectiveModelSettings(
+                for: currentAgent,
+                overriding: modelSettings,
+                agentsWithResettableToolUse: agentsWithResettableToolUse
+            )
             let response = try await streamedResponse(
                 from: currentAgent.model,
                 request: ModelRequest(
@@ -353,7 +368,7 @@ public actor Runner {
                     previousResponseID: nextPreviousResponseID,
                     tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                     outputFormat: outputFormat,
-                    modelSettings: effectiveModelSettings(for: currentAgent, overriding: modelSettings)
+                    modelSettings: modelSettings
                 ),
                 continuation: continuation
             )
@@ -377,6 +392,9 @@ public actor Runner {
                         name: self.streamEventName(for: item),
                         item: item
                     )))
+                }
+                if result.usedResettableTool {
+                    agentsWithResettableToolUse.insert(currentAgent.identity)
                 }
                 if let targetAgent = result.targetAgent {
                     currentAgent = targetAgent
@@ -542,9 +560,20 @@ public actor Runner {
 
     private func effectiveModelSettings<Context: Sendable, Output: Sendable>(
         for agent: Agent<Context, Output>,
-        overriding runModelSettings: ModelSettings?
+        overriding runModelSettings: ModelSettings?,
+        agentsWithResettableToolUse: Set<UUID> = []
     ) -> ModelSettings {
-        (agent.modelSettings ?? ModelSettings()).resolved(overriding: runModelSettings)
+        var settings = (agent.modelSettings ?? ModelSettings()).resolved(overriding: runModelSettings)
+        guard
+            agent.resetToolChoice,
+            agentsWithResettableToolUse.contains(agent.identity),
+            settings.toolChoice != nil,
+            settings.toolChoice != ModelToolChoice.none
+        else {
+            return settings
+        }
+        settings.toolChoice = nil
+        return settings
     }
 
     private func modelTool<Context: Sendable>(_ tool: FunctionTool<Context>) -> ModelTool {
@@ -582,6 +611,7 @@ public actor Runner {
     private struct FunctionCallInvocationResult<Context: Sendable, Output: Sendable>: Sendable {
         let outputs: [FunctionCallOutput]
         let targetAgent: Agent<Context, Output>?
+        let usedResettableTool: Bool
     }
 
     private enum ValidatedFunctionCall<Context: Sendable, Output: Sendable>: Sendable {
@@ -705,7 +735,11 @@ public actor Runner {
             targetAgent = target
         }
 
-        return FunctionCallInvocationResult(outputs: outputs, targetAgent: targetAgent)
+        return FunctionCallInvocationResult(
+            outputs: outputs,
+            targetAgent: targetAgent,
+            usedResettableTool: !validatedCalls.isEmpty
+        )
     }
 
     private func appendRunItem(

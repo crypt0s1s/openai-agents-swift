@@ -150,6 +150,36 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedFunctionToolUseResetsLaterToolChoice() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_2", outputText: "Done")),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            modelSettings: ModelSettings(toolChoice: .required),
+            tools: [
+                FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+                    "sunny"
+                },
+            ]
+        )
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: ())
+
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.map(\.modelSettings.toolChoice) == [.required, nil])
+    }
+
+    @Test
     func streamedAndNonStreamedRunsProduceEquivalentInputLists() async throws {
         let streamedModel = FakeModel()
         await streamedModel.enqueueStreamResponse([
@@ -213,6 +243,61 @@ struct RunnerStreamTests {
         let result = try #require(await stream.finalResult)
         #expect(result.lastAgent.name == "Target")
         #expect(result.finalOutput == "Target answer")
+    }
+
+    @Test
+    func streamedHandoffMarksSourceAgentToolChoiceForLaterResetInSameRun() async throws {
+        let sourceModel = FakeModel()
+        await sourceModel.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            )),
+        ])
+        await sourceModel.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_3", outputText: "Source answer")),
+        ])
+        let targetModel = FakeModel()
+        await targetModel.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_2",
+                functionCalls: [FunctionCall(callID: "call_2", name: "transfer_to_source", arguments: "{}")]
+            )),
+        ])
+        let sourceBox = AgentBox<Void, String>()
+        let target = TextAgent<Void>(
+            name: "Source",
+            model: targetModel,
+            handoffs: [
+                Handoff(
+                    toolName: "transfer_to_source",
+                    toolDescription: "Transfer to source.",
+                    agentName: "Source",
+                    isEnabled: { _, _ in true }
+                ) { _, _ in
+                    try await sourceBox.agent()
+                },
+            ]
+        )
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target, toolName: "transfer_to_target")]
+        )
+        await sourceBox.set(source)
+        let stream = await Runner().runStreamed(
+            source,
+            input: "Transfer",
+            context: (),
+            modelSettings: ModelSettings(toolChoice: .required)
+        )
+
+        _ = try await collect(stream)
+
+        let sourceRequests = await sourceModel.requests
+        #expect(sourceRequests.map(\.modelSettings.toolChoice) == [.required, nil])
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.map(\.modelSettings.toolChoice) == [.required])
     }
 
     @Test
@@ -402,3 +487,20 @@ struct RunnerStreamTests {
 private struct Answer: Decodable, Equatable, Sendable {
     let answer: String
 }
+
+private actor AgentBox<Context: Sendable, Output: Sendable> {
+    private var storedAgent: Agent<Context, Output>?
+
+    func set(_ agent: Agent<Context, Output>) {
+        storedAgent = agent
+    }
+
+    func agent() throws -> Agent<Context, Output> {
+        guard let storedAgent else {
+            throw MissingAgentError()
+        }
+        return storedAgent
+    }
+}
+
+private struct MissingAgentError: Error {}
