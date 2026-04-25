@@ -502,6 +502,52 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesContentMessageInputItemsInOrder() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(input: .items([
+            .contentMessage(role: "user", content: [
+                .text("Use these."),
+                .image(ModelInputImage(
+                    imageURL: "https://example.com/image.png",
+                    fileID: "file_image",
+                    detail: .high
+                )),
+                .file(ModelInputFile(
+                    fileData: "data:application/pdf;base64,abc",
+                    fileURL: "https://example.com/file.pdf",
+                    fileID: "file_doc",
+                    filename: "file.pdf"
+                )),
+            ]),
+            .message(role: "assistant", content: "Existing text message."),
+        ])))
+
+        let request = try #require(transport.requests.first)
+        let body = try requestObject(from: request)
+        let input = try #require(body["input"] as? [[String: Any]])
+        let content = try #require(input[0]["content"] as? [[String: Any]])
+        #expect(input[0]["role"] as? String == "user")
+        #expect(content.count == 3)
+        #expect(content[0]["type"] as? String == "input_text")
+        #expect(content[0]["text"] as? String == "Use these.")
+        #expect(content[1]["type"] as? String == "input_image")
+        #expect(content[1]["image_url"] as? String == "https://example.com/image.png")
+        #expect(content[1]["file_id"] as? String == "file_image")
+        #expect(content[1]["detail"] as? String == "high")
+        #expect(content[2]["type"] as? String == "input_file")
+        #expect(content[2]["file_data"] as? String == "data:application/pdf;base64,abc")
+        #expect(content[2]["file_url"] as? String == "https://example.com/file.pdf")
+        #expect(content[2]["file_id"] as? String == "file_doc")
+        #expect(content[2]["filename"] as? String == "file.pdf")
+        #expect(input[1]["role"] as? String == "assistant")
+        #expect(input[1]["content"] as? String == "Existing text message.")
+    }
+
+    @Test
     func requestEncodesOutputFormatAsJSONSchemaTextConfig() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))

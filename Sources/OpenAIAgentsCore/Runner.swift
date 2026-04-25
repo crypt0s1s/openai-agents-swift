@@ -69,6 +69,37 @@ public actor Runner {
         )
     }
 
+    public func runStreamed<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: [ModelInputContent],
+        context: Context,
+        maxTurns: Int = 10,
+        previousResponseID: String? = nil,
+        conversationID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
+        modelSettings: ModelSettings? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
+    ) -> RunResultStream<Context, Output> {
+        runStreamed(
+            agent,
+            modelInput: .items([.contentMessage(role: "user", content: input)]),
+            compatibilityInput: nil,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            conversationID: conversationID,
+            session: session,
+            sessionSettings: sessionSettings,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
     private func runStreamed<Context: Sendable, Output: Sendable>(
         _ agent: Agent<Context, Output>,
         modelInput: ModelInput,
@@ -174,6 +205,37 @@ public actor Runner {
         try await run(
             agent,
             modelInput: .items(input),
+            compatibilityInput: nil,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            conversationID: conversationID,
+            session: session,
+            sessionSettings: sessionSettings,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails,
+            hooks: hooks
+        )
+    }
+
+    public func run<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: [ModelInputContent],
+        context: Context,
+        maxTurns: Int = 10,
+        previousResponseID: String? = nil,
+        conversationID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
+        modelSettings: ModelSettings? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: RunHooks<Context, Output>? = nil
+    ) async throws -> RunResult<Context, Output> {
+        try await run(
+            agent,
+            modelInput: .items([.contentMessage(role: "user", content: input)]),
             compatibilityInput: nil,
             context: context,
             maxTurns: maxTurns,
@@ -1660,6 +1722,14 @@ public actor Runner {
             items.compactMap { item in
                 if case let .message(_, content) = item {
                     return content
+                }
+                if case let .contentMessage(_, content) = item {
+                    return content.compactMap { part in
+                        if case let .text(text) = part {
+                            return text
+                        }
+                        return nil
+                    }.joined(separator: "\n")
                 }
                 return nil
             }.joined(separator: "\n")

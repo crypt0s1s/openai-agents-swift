@@ -106,6 +106,8 @@ public struct OpenAIResponsesModel: Model {
         switch item {
         case let .message(role, content):
             .message(OpenAIResponseInputMessage(role: role, content: content))
+        case let .contentMessage(role, content):
+            .message(OpenAIResponseInputMessage(role: role, content: content.map(openAIInputContent)))
         case let .functionCall(callID, name, arguments):
             .functionCall(OpenAIResponseFunctionCallInputItem(
                 callID: callID,
@@ -116,6 +118,26 @@ public struct OpenAIResponsesModel: Model {
             .functionCallOutput(OpenAIResponseFunctionCallOutputInputItem(
                 callID: callID,
                 output: output
+            ))
+        }
+    }
+
+    private func openAIInputContent(from content: ModelInputContent) -> OpenAIResponseInputContent {
+        switch content {
+        case let .text(text):
+            .inputText(text)
+        case let .image(image):
+            .inputImage(OpenAIResponseInputImageContent(
+                imageURL: image.imageURL,
+                fileID: image.fileID,
+                detail: image.detail?.rawValue
+            ))
+        case let .file(file):
+            .inputFile(OpenAIResponseInputFileContent(
+                fileID: file.fileID,
+                fileData: file.fileData,
+                fileURL: file.fileURL,
+                filename: file.filename
             ))
         }
     }

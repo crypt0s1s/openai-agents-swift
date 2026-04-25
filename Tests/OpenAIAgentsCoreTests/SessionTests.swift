@@ -13,6 +13,22 @@ struct SessionTests {
     }
 
     @Test
+    func memorySessionPreservesContentMessages() async throws {
+        let item = ModelInputItem.contentMessage(role: "user", content: [
+            .text("Describe this."),
+            .image(ModelInputImage(imageURL: "https://example.com/image.png", detail: .low)),
+            .file(ModelInputFile(fileID: "file_123")),
+        ])
+        let session = MemorySession(initialItems: [item])
+
+        #expect(try await session.getItems(limit: nil) == [item])
+        try await session.addItems([.message(role: "assistant", content: "Done")])
+        #expect(try await session.getItems(limit: 1) == [.message(role: "assistant", content: "Done")])
+        _ = try await session.popItem()
+        #expect(try await session.popItem() == item)
+    }
+
+    @Test
     func getItemsNilReturnsAllItems() async throws {
         let session = MemorySession(initialItems: [
             .message(role: "user", content: "One"),

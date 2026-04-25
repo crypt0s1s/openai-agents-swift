@@ -30,6 +30,28 @@ struct GuardrailTests {
     }
 
     @Test
+    func inputGuardrailReceivesOnlyTextPartsFromContentMessages() async throws {
+        let events = EventLog()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Done"),
+        ])
+        let guardrail = InputGuardrail<Void, String>(name: "input_check") { _, _, input in
+            await events.append(input)
+            return GuardrailFunctionOutput(tripwireTriggered: false)
+        }
+        let agent = TextAgent<Void>(name: "Agent", model: model, inputGuardrails: [guardrail])
+
+        _ = try await Runner().run(agent, input: [
+            .text("First"),
+            .image(ModelInputImage(imageURL: "https://example.com/image.png")),
+            .file(ModelInputFile(fileID: "file_123")),
+            .text("Second"),
+        ], context: ())
+
+        #expect(await events.values == ["First\nSecond"])
+    }
+
+    @Test
     func inputTripwirePreventsModelCallAndThrowsTypedError() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_1", outputText: "should not be used"),

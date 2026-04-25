@@ -37,8 +37,52 @@ public enum ModelInput: Sendable, Equatable {
 
 public enum ModelInputItem: Sendable, Equatable {
     case message(role: String, content: String)
+    case contentMessage(role: String, content: [ModelInputContent])
     case functionCall(callID: String, name: String, arguments: String)
     case functionCallOutput(callID: String, output: String)
+}
+
+public enum ModelInputContent: Sendable, Equatable {
+    case text(String)
+    case image(ModelInputImage)
+    case file(ModelInputFile)
+}
+
+public struct ModelInputImage: Sendable, Equatable {
+    public let imageURL: String?
+    public let fileID: String?
+    public let detail: ModelInputDetail?
+
+    public init(imageURL: String? = nil, fileID: String? = nil, detail: ModelInputDetail? = nil) {
+        self.imageURL = imageURL
+        self.fileID = fileID
+        self.detail = detail
+    }
+}
+
+public struct ModelInputFile: Sendable, Equatable {
+    public let fileData: String?
+    public let fileURL: String?
+    public let fileID: String?
+    public let filename: String?
+
+    public init(
+        fileData: String? = nil,
+        fileURL: String? = nil,
+        fileID: String? = nil,
+        filename: String? = nil
+    ) {
+        self.fileData = fileData
+        self.fileURL = fileURL
+        self.fileID = fileID
+        self.filename = filename
+    }
+}
+
+public enum ModelInputDetail: String, Sendable, Equatable {
+    case low
+    case high
+    case auto
 }
 
 public struct FunctionCall: Sendable, Equatable {

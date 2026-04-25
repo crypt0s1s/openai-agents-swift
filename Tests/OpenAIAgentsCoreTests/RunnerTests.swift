@@ -39,6 +39,28 @@ struct RunnerTests {
     }
 
     @Test
+    func contentInputNormalizesToUserContentMessage() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let input: [ModelInputContent] = [
+            .text("Describe this."),
+            .image(ModelInputImage(imageURL: "https://example.com/image.png", detail: .high)),
+            .file(ModelInputFile(fileID: "file_123", filename: "doc.pdf")),
+        ]
+
+        let result = try await Runner().run(agent, input: input, context: ())
+
+        let expectedInput: ModelInput = .items([.contentMessage(role: "user", content: input)])
+        #expect(result.input == nil)
+        #expect(result.modelInput == expectedInput)
+        #expect(result.toInputList().first == .contentMessage(role: "user", content: input))
+        let requests = await model.requests
+        #expect(requests.first?.input == expectedInput)
+    }
+
+    @Test
     func staticInstructionsRemainReadableAndReachModelRequest() async throws {
         let model = FakeModel(responses: [
             ModelResponse(outputText: "Hello"),

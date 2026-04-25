@@ -55,6 +55,28 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedContentInputNormalizesToUserContentMessage() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let input: [ModelInputContent] = [
+            .text("Describe this."),
+            .image(ModelInputImage(fileID: "file_image", detail: .auto)),
+        ]
+
+        let stream = await Runner().runStreamed(agent, input: input, context: ())
+        _ = try await collect(stream)
+
+        let expectedInput: ModelInput = .items([.contentMessage(role: "user", content: input)])
+        let result = try #require(await stream.finalResult)
+        #expect(result.modelInput == expectedInput)
+        let requests = await model.requests
+        #expect(requests.first?.input == expectedInput)
+    }
+
+    @Test
     func streamedRunResolvesDynamicInstructionsForModelRequestAndLLMStart() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
