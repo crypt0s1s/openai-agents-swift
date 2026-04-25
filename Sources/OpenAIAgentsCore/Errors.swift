@@ -1,4 +1,5 @@
 public enum AgentError: Error, Sendable, Equatable {
+    case invalidRunConfiguration(message: String)
     case maxTurnsExceeded
     case missingFinalOutput
     case unknownTool(name: String)

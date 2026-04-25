@@ -81,7 +81,8 @@ struct OpenAIResponsesModelStreamingTests {
                 }
             }
             Issue.record("Expected missing final output")
-        } catch AgentError.missingFinalOutput {
+        } catch let error as AgentError {
+            #expect(error == .missingFinalOutput)
             #expect(receivedDeltas == ["partial"])
         }
     }

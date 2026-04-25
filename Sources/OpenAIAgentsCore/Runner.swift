@@ -9,6 +9,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
@@ -20,6 +22,8 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            session: session,
+            sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
             outputGuardrails: outputGuardrails
@@ -32,6 +36,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
@@ -43,6 +49,8 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            session: session,
+            sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
             outputGuardrails: outputGuardrails
@@ -56,11 +64,14 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        session: (any Session)?,
+        sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
         outputGuardrails: [OutputGuardrail<Context, Output>]
     ) -> RunResultStream<Context, Output> {
         let state = RunResultStreamState(currentAgent: agent)
+        let currentInputItemsForSession = normalizedInputItems(from: modelInput)
         let stream = AsyncThrowingStream<RunStreamEvent<Context, Output>, Error> { continuation in
             let task = Task {
                 do {
@@ -71,6 +82,8 @@ public actor Runner {
                         context: context,
                         maxTurns: maxTurns,
                         previousResponseID: previousResponseID,
+                        session: session,
+                        sessionSettings: sessionSettings,
                         modelSettings: modelSettings,
                         inputGuardrails: inputGuardrails,
                         outputGuardrails: outputGuardrails,
@@ -89,7 +102,12 @@ public actor Runner {
             }
         }
 
-        return RunResultStream(stream: stream, state: state)
+        return RunResultStream(
+            stream: stream,
+            state: state,
+            session: session,
+            currentInputItemsForSession: currentInputItemsForSession
+        )
     }
 
     public func run<Context: Sendable, Output: Sendable>(
@@ -98,6 +116,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
@@ -109,6 +129,8 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            session: session,
+            sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
             outputGuardrails: outputGuardrails
@@ -121,6 +143,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        session: (any Session)? = nil,
+        sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
@@ -132,6 +156,8 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            session: session,
+            sessionSettings: sessionSettings,
             modelSettings: modelSettings,
             inputGuardrails: inputGuardrails,
             outputGuardrails: outputGuardrails
@@ -145,6 +171,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        session: (any Session)?,
+        sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
         outputGuardrails: [OutputGuardrail<Context, Output>]
@@ -152,18 +180,32 @@ public actor Runner {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
         }
+        if session != nil, previousResponseID != nil {
+            throw AgentError.invalidRunConfiguration(
+                message: "Session and previousResponseID cannot be used together."
+            )
+        }
 
-        let normalizedInputItems = normalizedInputItems(from: modelInput)
+        let currentInputItemsForSession = normalizedInputItems(from: modelInput)
+        let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
+        let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
+        let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
         let contextWrapper = RunContext(context)
-        let inputGuardrailResults = try await runInputGuardrails(
-            agent.inputGuardrails + inputGuardrails,
-            contextWrapper: contextWrapper,
-            agent: agent,
-            input: guardrailInputText(from: modelInput)
-        )
+        let inputGuardrailResults: [InputGuardrailResult]
+        do {
+            inputGuardrailResults = try await runInputGuardrails(
+                agent.inputGuardrails + inputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: agent,
+                input: guardrailInputText(from: modelInput)
+            )
+        } catch let error as InputGuardrailTripwireTriggered {
+            try await session?.addItems(currentInputItemsForSession)
+            throw error
+        }
         var rawResponses: [ModelResponse] = []
         var newItems: [RunItem] = []
-        var nextInput = modelInput
+        var nextInput = preparedModelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
 
@@ -228,9 +270,9 @@ public actor Runner {
                 responseID: response.responseID
             )))
 
-            return RunResult(
+            let result = RunResult(
                 input: compatibilityInput,
-                modelInput: modelInput,
+                modelInput: preparedModelInput,
                 finalOutput: finalOutput,
                 rawResponses: rawResponses,
                 newItems: newItems,
@@ -240,6 +282,8 @@ public actor Runner {
                 inputGuardrailResults: inputGuardrailResults,
                 outputGuardrailResults: outputGuardrailResults
             )
+            try await session?.addItems(currentInputItemsForSession + result.output)
+            return result
         }
 
         throw AgentError.maxTurnsExceeded
@@ -252,6 +296,8 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        session: (any Session)?,
+        sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
         inputGuardrails: [InputGuardrail<Context, Output>],
         outputGuardrails: [OutputGuardrail<Context, Output>],
@@ -261,18 +307,32 @@ public actor Runner {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
         }
+        if session != nil, previousResponseID != nil {
+            throw AgentError.invalidRunConfiguration(
+                message: "Session and previousResponseID cannot be used together."
+            )
+        }
 
-        let normalizedInputItems = normalizedInputItems(from: modelInput)
+        let currentInputItemsForSession = normalizedInputItems(from: modelInput)
+        let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
+        let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
+        let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
         let contextWrapper = RunContext(context)
-        let inputGuardrailResults = try await runInputGuardrails(
-            agent.inputGuardrails + inputGuardrails,
-            contextWrapper: contextWrapper,
-            agent: agent,
-            input: guardrailInputText(from: modelInput)
-        )
+        let inputGuardrailResults: [InputGuardrailResult]
+        do {
+            inputGuardrailResults = try await runInputGuardrails(
+                agent.inputGuardrails + inputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: agent,
+                input: guardrailInputText(from: modelInput)
+            )
+        } catch let error as InputGuardrailTripwireTriggered {
+            try await session?.addItems(currentInputItemsForSession)
+            throw error
+        }
         var rawResponses: [ModelResponse] = []
         var newItems: [RunItem] = []
-        var nextInput = modelInput
+        var nextInput = preparedModelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
 
@@ -353,9 +413,9 @@ public actor Runner {
                 item: item
             )))
 
-            return RunResult(
+            let result = RunResult(
                 input: compatibilityInput,
-                modelInput: modelInput,
+                modelInput: preparedModelInput,
                 finalOutput: finalOutput,
                 rawResponses: rawResponses,
                 newItems: newItems,
@@ -365,6 +425,7 @@ public actor Runner {
                 inputGuardrailResults: inputGuardrailResults,
                 outputGuardrailResults: outputGuardrailResults
             )
+            return result
         }
 
         throw AgentError.maxTurnsExceeded

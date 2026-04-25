@@ -959,6 +959,246 @@ struct RunnerTests {
         #expect(await recorder.values.isEmpty)
     }
 
+    @Test
+    func sessionedRunsSendHistoryAndPersistOnlyNewTurns() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "First answer"),
+            ModelResponse(responseID: "resp_2", outputText: "Second answer"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let runner = Runner()
+
+        let first = try await runner.run(agent, input: "First?", context: (), session: session)
+        let second = try await runner.run(agent, input: "Second?", context: (), session: session)
+
+        #expect(first.modelInput == .items([.message(role: "user", content: "First?")]))
+        #expect(second.modelInput == .items([
+            .message(role: "user", content: "First?"),
+            .message(role: "assistant", content: "First answer"),
+            .message(role: "user", content: "Second?"),
+        ]))
+        let requests = await model.requests
+        #expect(requests.map(\.input) == [
+            .items([.message(role: "user", content: "First?")]),
+            .items([
+                .message(role: "user", content: "First?"),
+                .message(role: "assistant", content: "First answer"),
+                .message(role: "user", content: "Second?"),
+            ]),
+        ])
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "First?"),
+            .message(role: "assistant", content: "First answer"),
+            .message(role: "user", content: "Second?"),
+            .message(role: "assistant", content: "Second answer"),
+        ])
+    }
+
+    @Test
+    func sessionSettingsLimitAppliesToFetchedHistory() async throws {
+        let session = MemorySession(initialItems: [
+            .message(role: "user", content: "Old"),
+            .message(role: "assistant", content: "Recent"),
+        ])
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        _ = try await Runner().run(
+            agent,
+            input: "Now",
+            context: (),
+            session: session,
+            sessionSettings: SessionSettings(limit: 1)
+        )
+
+        let requests = await model.requests
+        #expect(requests.first?.input == .items([
+            .message(role: "assistant", content: "Recent"),
+            .message(role: "user", content: "Now"),
+        ]))
+    }
+
+    @Test
+    func sessionAndPreviousResponseIDThrowsBeforeModelCall() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Unused"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        await #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Session and previousResponseID cannot be used together."
+        )) {
+            _ = try await Runner().run(
+                agent,
+                input: "Hello",
+                context: (),
+                previousResponseID: "resp_previous",
+                session: session
+            )
+        }
+        #expect(await model.requests.isEmpty)
+    }
+
+    @Test
+    func sessionToolLoopPersistsCurrentInputToolItemsAndAssistant() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+
+        _ = try await Runner().run(agent, input: "Weather?", context: (), session: session)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+            .message(role: "assistant", content: "Done"),
+        ])
+    }
+
+    @Test
+    func sessionHandoffPersistsHandoffItemsAndFinalAssistant() async throws {
+        let session = MemorySession()
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(name: "Source", model: sourceModel, handoffs: [Handoff(agent: target)])
+
+        _ = try await Runner().run(source, input: "Transfer", context: (), session: session)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Transfer"),
+            .functionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: #"{"assistant":"Target"}"#),
+            .message(role: "assistant", content: "Target answer"),
+        ])
+    }
+
+    @Test
+    func sessionStructuredOutputPersistsRawAssistantText() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: #"{"answer":"42"}"#),
+        ])
+        let agent = Agent<Void, Answer>(name: "test", model: model, outputSchema: answerOutputSchema)
+
+        _ = try await Runner().run(agent, input: "Answer?", context: (), session: session)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Answer?"),
+            .message(role: "assistant", content: #"{"answer":"42"}"#),
+        ])
+    }
+
+    @Test
+    func sessionOutputGuardrailTripwirePersistsNothing() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "blocked"),
+        ])
+        let guardrail = OutputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, outputGuardrails: [guardrail])
+
+        do {
+            _ = try await Runner().run(agent, input: "Hello", context: (), session: session)
+            Issue.record("Expected output guardrail tripwire")
+        } catch is OutputGuardrailTripwireTriggered<String> {}
+
+        #expect(try await session.getItems(limit: nil).isEmpty)
+    }
+
+    @Test
+    func sessionInputGuardrailTripwirePersistsCurrentInputOnly() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        let guardrail = InputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, inputGuardrails: [guardrail])
+
+        do {
+            _ = try await Runner().run(agent, input: "Hello", context: (), session: session)
+            Issue.record("Expected input guardrail tripwire")
+        } catch is InputGuardrailTripwireTriggered {}
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Hello"),
+        ])
+        #expect(await model.requests.isEmpty)
+    }
+
+    @Test
+    func sessionModelToolAndParseErrorsPersistNothing() async throws {
+        let missingOutputSession = MemorySession()
+        let missingOutputModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: nil),
+        ])
+        await #expect(throws: AgentError.missingFinalOutput) {
+            _ = try await Runner().run(
+                TextAgent<Void>(name: "test", model: missingOutputModel),
+                input: "Hello",
+                context: (),
+                session: missingOutputSession
+            )
+        }
+        #expect(try await missingOutputSession.getItems(limit: nil).isEmpty)
+
+        let toolFailureSession = MemorySession()
+        let toolFailureModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "fail", arguments: "{}")]
+            ),
+        ])
+        let failingTool = FunctionTool<Void>(name: "fail", parameters: objectSchema) { _, _ in
+            throw TestToolError()
+        }
+        await #expect(throws: AgentError.toolInvocationFailed(name: "fail")) {
+            _ = try await Runner().run(
+                TextAgent<Void>(name: "test", model: toolFailureModel, tools: [failingTool]),
+                input: "Use tool",
+                context: (),
+                session: toolFailureSession
+            )
+        }
+        #expect(try await toolFailureSession.getItems(limit: nil).isEmpty)
+
+        let invalidOutputSession = MemorySession()
+        let invalidOutputModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: #"{"answer":}"#),
+        ])
+        do {
+            _ = try await Runner().run(
+                Agent<Void, Answer>(name: "test", model: invalidOutputModel, outputSchema: answerOutputSchema),
+                input: "Answer?",
+                context: (),
+                session: invalidOutputSession
+            )
+            Issue.record("Expected invalid final output")
+        } catch AgentError.invalidFinalOutput(let rawOutput, _) {
+            #expect(rawOutput == #"{"answer":}"#)
+        }
+        #expect(try await invalidOutputSession.getItems(limit: nil).isEmpty)
+    }
+
     private var objectSchema: JSONSchema {
         [
             "type": .string("object"),

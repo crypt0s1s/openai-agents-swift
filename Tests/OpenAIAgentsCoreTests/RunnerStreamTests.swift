@@ -254,6 +254,79 @@ struct RunnerStreamTests {
         #expect(result.finalOutput == Answer(answer: "42"))
     }
 
+    @Test
+    func successfulStreamedRunPersistsSessionItems() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: (), session: session)
+
+        _ = try await collect(stream)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Hi"),
+            .message(role: "assistant", content: "Hello"),
+        ])
+    }
+
+    @Test
+    func streamedOutputGuardrailTripwirePersistsNothing() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "blocked")),
+        ])
+        let guardrail = OutputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, outputGuardrails: [guardrail])
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: (), session: session)
+
+        do {
+            _ = try await collect(stream)
+            Issue.record("Expected output guardrail tripwire")
+        } catch is OutputGuardrailTripwireTriggered<String> {}
+
+        #expect(try await session.getItems(limit: nil).isEmpty)
+    }
+
+    @Test
+    func streamedInputGuardrailTripwirePersistsCurrentInputOnly() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        let guardrail = InputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, inputGuardrails: [guardrail])
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: (), session: session)
+
+        do {
+            _ = try await collect(stream)
+            Issue.record("Expected input guardrail tripwire")
+        } catch is InputGuardrailTripwireTriggered {}
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Hi"),
+        ])
+    }
+
+    @Test
+    func unconsumedStreamPersistsNothing() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        _ = await Runner().runStreamed(agent, input: "Hi", context: (), session: session)
+
+        #expect(try await session.getItems(limit: nil).isEmpty)
+    }
+
     private func collect<Context: Sendable, Output: Sendable>(
         _ stream: RunResultStream<Context, Output>
     ) async throws -> [RunStreamEvent<Context, Output>] {
