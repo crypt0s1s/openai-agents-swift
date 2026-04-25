@@ -38,9 +38,26 @@ public struct ModelSettings: Sendable, Equatable {
     }
 }
 
+public struct HostedToolChoice: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(stringLiteral value: String) {
+        rawValue = value
+    }
+
+    public static let fileSearch: Self = "file_search"
+    public static let webSearch: Self = "web_search"
+    public static let codeInterpreter: Self = "code_interpreter"
+}
+
 public enum ModelToolChoice: Sendable, Equatable {
     case auto
     case none
     case required
     case function(name: String)
+    case hosted(HostedToolChoice)
 }

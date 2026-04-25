@@ -192,6 +192,8 @@ public struct OpenAIResponsesModel: Model {
             .required
         case let .some(.function(name)):
             .function(name: name)
+        case let .some(.hosted(choice)):
+            .hosted(type: OpenAIResponseHostedToolChoiceType(rawValue: choice.rawValue))
         }
     }
 

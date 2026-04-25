@@ -617,6 +617,29 @@ struct OpenAIResponsesModelTests {
         #expect(toolChoice["name"] as? String == "lookup")
     }
 
+    @Test(arguments: [
+        (ModelToolChoice.hosted(.fileSearch), "file_search"),
+        (ModelToolChoice.hosted(.webSearch), "web_search"),
+        (ModelToolChoice.hosted(.codeInterpreter), "code_interpreter"),
+        (ModelToolChoice.hosted(HostedToolChoice(rawValue: "web_search_preview")), "web_search_preview"),
+    ])
+    func requestEncodesHostedToolChoices(toolChoice: ModelToolChoice, expected: String) async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: toolChoice)
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == expected)
+        #expect(toolChoice["name"] == nil)
+    }
+
     @Test
     func responseOutputFunctionCallsMapToModelResponse() async throws {
         let transport = FakeOpenAITransport()
