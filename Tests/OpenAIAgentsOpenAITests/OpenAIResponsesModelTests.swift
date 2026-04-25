@@ -16,7 +16,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             systemInstructions: "Be brief.",
-            input: "Hello",
+            input: .text("Hello"),
             previousResponseID: "resp_previous"
         ))
 
@@ -77,6 +77,116 @@ struct OpenAIResponsesModelTests {
         let response = try await model.getResponse(ModelRequest(input: "Hello"))
 
         #expect(response == ModelResponse(responseID: "resp_nested", outputText: "Nested text"))
+    }
+
+    @Test
+    func requestEncodesFunctionToolsIncludingSchemaAndStrict() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [
+                .function(
+                    name: "get_weather",
+                    description: "Gets weather.",
+                    parameters: [
+                        "type": .string("object"),
+                        "properties": .object([
+                            "city": .object(["type": .string("string")]),
+                        ]),
+                        "required": .array([.string("city")]),
+                    ],
+                    strict: true
+                ),
+            ]
+        ))
+
+        let request = try #require(transport.requests.first)
+        let body = try requestObject(from: request)
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "function")
+        #expect(tool["name"] as? String == "get_weather")
+        #expect(tool["description"] as? String == "Gets weather.")
+        #expect(tool["strict"] as? Bool == true)
+        let parameters = try #require(tool["parameters"] as? [String: Any])
+        #expect(parameters["type"] as? String == "object")
+        #expect((parameters["required"] as? [String]) == ["city"])
+        let properties = try #require(parameters["properties"] as? [String: Any])
+        let city = try #require(properties["city"] as? [String: Any])
+        #expect(city["type"] as? String == "string")
+    }
+
+    @Test
+    func requestEncodesFunctionCallOutputsAndPreviousResponseID() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .functionCallOutputs([
+                FunctionCallOutput(callID: "call_1", output: "sunny"),
+                FunctionCallOutput(callID: "call_2", output: "22C"),
+            ]),
+            previousResponseID: "resp_previous"
+        ))
+
+        let request = try #require(transport.requests.first)
+        let body = try requestObject(from: request)
+        #expect(body["previous_response_id"] as? String == "resp_previous")
+        let input = try #require(body["input"] as? [[String: Any]])
+        #expect(input.count == 2)
+        #expect(input[0]["type"] as? String == "function_call_output")
+        #expect(input[0]["call_id"] as? String == "call_1")
+        #expect(input[0]["output"] as? String == "sunny")
+        #expect(input[1]["type"] as? String == "function_call_output")
+        #expect(input[1]["call_id"] as? String == "call_2")
+        #expect(input[1]["output"] as? String == "22C")
+    }
+
+    @Test
+    func responseOutputFunctionCallsMapToModelResponse() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_calls",
+              "output": [
+                {
+                  "type": "function_call",
+                  "call_id": "call_1",
+                  "name": "get_weather",
+                  "arguments": "{\\"city\\":\\"Sydney\\"}"
+                },
+                {
+                  "type": "function_call",
+                  "call_id": "call_2",
+                  "name": "get_time",
+                  "arguments": "{}"
+                }
+              ]
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        #expect(response == ModelResponse(
+            responseID: "resp_calls",
+            outputText: nil,
+            functionCalls: [
+                FunctionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#),
+                FunctionCall(callID: "call_2", name: "get_time", arguments: "{}"),
+            ]
+        ))
     }
 
     private func successResponse(id: String = "resp_123", outputText: String) -> OpenAIHTTPResponse {

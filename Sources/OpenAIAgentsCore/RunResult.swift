@@ -6,7 +6,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
     public let lastAgent: Agent<Context, Output>
     public let contextWrapper: RunContext<Context>
 
-    public init(
+    init(
         input: String,
         finalOutput: Output,
         rawResponses: [ModelResponse],
