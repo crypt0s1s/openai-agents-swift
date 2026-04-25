@@ -17,6 +17,13 @@ struct RunnerTests {
         #expect(result.input == "Hello")
         #expect(result.finalOutput == "Hello there")
         #expect(result.rawResponses == [ModelResponse(responseID: "resp_123", outputText: "Hello there")])
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Hello there",
+                responseID: "resp_123"
+            )),
+        ])
         #expect(result.lastResponseID == "resp_123")
         #expect(result.lastAgent.name == "test")
         let requests = await model.requests
@@ -67,6 +74,25 @@ struct RunnerTests {
 
         #expect(result.finalOutput == "It is sunny.")
         #expect(result.rawResponses.count == 2)
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                name: "get_weather",
+                arguments: #"{"city":"Sydney"}"#,
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                output: "sunny"
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "It is sunny.",
+                responseID: "resp_2"
+            )),
+        ])
         let requests = await model.requests
         #expect(requests.map(\.input) == [
             .text("Weather?"),
@@ -91,6 +117,13 @@ struct RunnerTests {
         let result = try await runner.run(agent, input: "Answer?", context: ())
 
         #expect(result.finalOutput == Answer(answer: "42"))
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: #"{"answer":"42"}"#,
+                responseID: "resp_123"
+            )),
+        ])
         let requests = await model.requests
         #expect(requests.first?.outputFormat == answerOutputFormat)
     }
@@ -115,6 +148,13 @@ struct RunnerTests {
         let result = try await runner.run(agent, input: "Weather?", context: ())
 
         #expect(result.finalOutput == Answer(answer: "sunny"))
+        #expect(result.newItems.suffix(1) == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: #"{"answer":"sunny"}"#,
+                responseID: "resp_2"
+            )),
+        ])
         let requests = await model.requests
         #expect(requests.map(\.outputFormat) == [answerOutputFormat, answerOutputFormat])
         #expect(requests.map(\.input) == [
@@ -168,9 +208,40 @@ struct RunnerTests {
         let agent = TextAgent<Void>(name: "test", model: model, tools: [first, second])
         let runner = Runner()
 
-        _ = try await runner.run(agent, input: "Run both", context: ())
+        let result = try await runner.run(agent, input: "Run both", context: ())
 
         #expect(await recorder.values == ["first", "second"])
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                name: "first",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_2",
+                name: "second",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                output: "one"
+            )),
+            .toolCallOutput(ToolCallOutputItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_2",
+                output: "two"
+            )),
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_2"
+            )),
+        ])
         let requests = await model.requests
         #expect(requests[1].input == .functionCallOutputs([
             FunctionCallOutput(callID: "call_1", output: "one"),

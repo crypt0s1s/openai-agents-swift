@@ -14,9 +14,11 @@ public actor Runner {
 
         let contextWrapper = RunContext(context)
         var rawResponses: [ModelResponse] = []
+        var newItems: [RunItem] = []
         var nextInput = ModelInput.text(input)
         var nextPreviousResponseID = previousResponseID
         let outputFormat = agent.outputSchema?.modelOutputFormat
+        let runItemAgent = RunItemAgent(name: agent.name)
 
         for turn in 0..<maxTurns {
             let enabledTools = await enabledTools(from: agent.tools, contextWrapper: contextWrapper)
@@ -37,7 +39,10 @@ public actor Runner {
                 let outputs = try await invokeFunctionCalls(
                     response.functionCalls,
                     enabledTools: enabledTools,
-                    contextWrapper: contextWrapper
+                    contextWrapper: contextWrapper,
+                    agent: runItemAgent,
+                    responseID: response.responseID,
+                    newItems: &newItems
                 )
                 nextInput = .functionCallOutputs(outputs)
                 nextPreviousResponseID = response.responseID
@@ -48,11 +53,17 @@ public actor Runner {
                 throw AgentError.missingFinalOutput
             }
             let finalOutput = try finalOutput(from: outputText, outputSchema: agent.outputSchema)
+            newItems.append(.messageOutput(MessageOutputItem(
+                agent: runItemAgent,
+                text: outputText,
+                responseID: response.responseID
+            )))
 
             return RunResult(
                 input: input,
                 finalOutput: finalOutput,
                 rawResponses: rawResponses,
+                newItems: newItems,
                 lastResponseID: response.responseID,
                 lastAgent: agent,
                 contextWrapper: contextWrapper
@@ -111,9 +122,12 @@ public actor Runner {
     private func invokeFunctionCalls<Context: Sendable>(
         _ functionCalls: [FunctionCall],
         enabledTools: [FunctionTool<Context>],
-        contextWrapper: RunContext<Context>
+        contextWrapper: RunContext<Context>,
+        agent: RunItemAgent,
+        responseID: String?,
+        newItems: inout [RunItem]
     ) async throws -> [FunctionCallOutput] {
-        var outputs: [FunctionCallOutput] = []
+        var validatedCalls: [(callID: String, name: String, arguments: String, tool: FunctionTool<Context>)] = []
         for functionCall in functionCalls {
             guard
                 let callID = nonEmpty(functionCall.callID),
@@ -125,12 +139,31 @@ public actor Runner {
             guard let tool = enabledTools.first(where: { $0.name == name }) else {
                 throw AgentError.unknownTool(name: name)
             }
+            validatedCalls.append((callID: callID, name: name, arguments: arguments, tool: tool))
+        }
 
+        for call in validatedCalls {
+            newItems.append(.toolCall(ToolCallItem(
+                agent: agent,
+                callID: call.callID,
+                name: call.name,
+                arguments: call.arguments,
+                responseID: responseID
+            )))
+        }
+
+        var outputs: [FunctionCallOutput] = []
+        for call in validatedCalls {
             do {
-                let output = try await tool.invoke(contextWrapper, arguments)
-                outputs.append(FunctionCallOutput(callID: callID, output: output))
+                let output = try await call.tool.invoke(contextWrapper, call.arguments)
+                outputs.append(FunctionCallOutput(callID: call.callID, output: output))
+                newItems.append(.toolCallOutput(ToolCallOutputItem(
+                    agent: agent,
+                    callID: call.callID,
+                    output: output
+                )))
             } catch {
-                throw AgentError.toolInvocationFailed(name: name)
+                throw AgentError.toolInvocationFailed(name: call.name)
             }
         }
         return outputs
