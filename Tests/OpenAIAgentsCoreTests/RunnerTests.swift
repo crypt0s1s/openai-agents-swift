@@ -15,6 +15,11 @@ struct RunnerTests {
         let result = try await runner.run(agent, input: "Hello", context: ())
 
         #expect(result.input == "Hello")
+        #expect(result.modelInput == .text("Hello"))
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Hello"),
+            .message(role: "assistant", content: "Hello there"),
+        ])
         #expect(result.finalOutput == "Hello there")
         #expect(result.rawResponses == [ModelResponse(responseID: "resp_123", outputText: "Hello there")])
         #expect(result.newItems == [
@@ -31,6 +36,29 @@ struct RunnerTests {
             ModelRequest(systemInstructions: "Be brief.", input: .text("Hello"), previousResponseID: nil),
         ])
         #expect(requests.first?.outputFormat == nil)
+    }
+
+    @Test
+    func itemInputOverloadSendsItemsToModelAndClearsCompatibilityInput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Continued"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let input: [ModelInputItem] = [
+            .message(role: "user", content: "Hello"),
+            .message(role: "assistant", content: "Hi"),
+        ]
+        let runner = Runner()
+
+        let result = try await runner.run(agent, input: input, context: ())
+
+        #expect(result.input == nil)
+        #expect(result.modelInput == .items(input))
+        #expect(result.toInputList() == input + [
+            .message(role: "assistant", content: "Continued"),
+        ])
+        let requests = await model.requests
+        #expect(requests.first?.input == .items(input))
     }
 
     @Test
@@ -156,6 +184,28 @@ struct RunnerTests {
         ])
         #expect(requests[1].previousResponseID == "resp_1")
         #expect(requests[1].tools.count == 1)
+    }
+
+    @Test
+    func secondRunCanUseFirstRunInputList() async throws {
+        let firstModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "First answer"),
+        ])
+        let secondModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Second answer"),
+        ])
+        let firstAgent = TextAgent<Void>(name: "first", model: firstModel)
+        let secondAgent = TextAgent<Void>(name: "second", model: secondModel)
+        let runner = Runner()
+
+        let first = try await runner.run(firstAgent, input: "Hello", context: ())
+        _ = try await runner.run(secondAgent, input: first.toInputList(), context: ())
+
+        let requests = await secondModel.requests
+        #expect(requests.first?.input == .items([
+            .message(role: "user", content: "Hello"),
+            .message(role: "assistant", content: "First answer"),
+        ]))
     }
 
     @Test
@@ -303,6 +353,34 @@ struct RunnerTests {
             FunctionCallOutput(callID: "call_1", output: "one"),
             FunctionCallOutput(callID: "call_2", output: "two"),
         ]))
+    }
+
+    @Test
+    func toolLoopWithoutResponseIDFallsBackToLocalReplayItems() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#)]
+            ),
+            ModelResponse(outputText: "It is sunny."),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+        let runner = Runner()
+
+        let result = try await runner.run(agent, input: "Weather?", context: ())
+
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+            .message(role: "assistant", content: "It is sunny."),
+        ])
+        let requests = await model.requests
+        #expect(requests[1].input == .items([
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+        ]))
+        #expect(requests[1].previousResponseID == nil)
     }
 
     @Test
@@ -539,6 +617,41 @@ struct RunnerTests {
             .functionCallOutputs([FunctionCallOutput(callID: "call_1", output: #"{"assistant":"Target"}"#)]),
         ])
         #expect(targetRequests.first?.previousResponseID == "resp_1")
+    }
+
+    @Test
+    func handoffWithoutResponseIDFallsBackToLocalReplayItems() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target)]
+        )
+        let runner = Runner()
+
+        let result = try await runner.run(source, input: "Transfer", context: ())
+
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Transfer"),
+            .functionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: #"{"assistant":"Target"}"#),
+            .message(role: "assistant", content: "Target answer"),
+        ])
+        let targetRequests = await targetModel.requests
+        #expect(targetRequests.first?.input == .items([
+            .message(role: "user", content: "Transfer"),
+            .functionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: #"{"assistant":"Target"}"#),
+        ]))
+        #expect(targetRequests.first?.previousResponseID == nil)
     }
 
     @Test
@@ -808,6 +921,14 @@ struct RunnerTests {
                 FunctionCallOutput(callID: "call_1", output: "sunny"),
                 FunctionCallOutput(callID: "call_2", output: #"{"assistant":"Target"}"#),
             ]),
+        ])
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Transfer"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+            .functionCall(callID: "call_2", name: "transfer_to_target", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+            .functionCallOutput(callID: "call_2", output: #"{"assistant":"Target"}"#),
+            .message(role: "assistant", content: "Target answer"),
         ])
     }
 

@@ -150,6 +150,42 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedAndNonStreamedRunsProduceEquivalentInputLists() async throws {
+        let streamedModel = FakeModel()
+        await streamedModel.enqueueStreamResponse([
+            .completed(ModelResponse(
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        await streamedModel.enqueueStreamResponse([
+            .completed(ModelResponse(outputText: "Done")),
+        ])
+        let nonStreamedModel = FakeModel(responses: [
+            ModelResponse(
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(outputText: "Done"),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let streamedAgent = TextAgent<Void>(name: "test", model: streamedModel, tools: [tool])
+        let nonStreamedAgent = TextAgent<Void>(name: "test", model: nonStreamedModel, tools: [tool])
+        let runner = Runner()
+
+        let stream = await runner.runStreamed(streamedAgent, input: "Weather?", context: ())
+        _ = try await collect(stream)
+        let streamedResult = try #require(await stream.finalResult)
+        let nonStreamedResult = try await runner.run(nonStreamedAgent, input: "Weather?", context: ())
+
+        #expect(streamedResult.toInputList() == nonStreamedResult.toInputList())
+        let streamedRequests = await streamedModel.requests
+        let nonStreamedRequests = await nonStreamedModel.requests
+        #expect(streamedRequests[1].input == nonStreamedRequests[1].input)
+        #expect(streamedRequests[1].previousResponseID == nil)
+    }
+
+    @Test
     func streamedHandoffEmitsHandoffEventsAgentUpdateThenTargetFinalResponse() async throws {
         let sourceModel = FakeModel()
         await sourceModel.enqueueStreamResponse([

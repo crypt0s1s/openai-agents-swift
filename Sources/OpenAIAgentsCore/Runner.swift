@@ -13,13 +13,61 @@ public actor Runner {
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
     ) -> RunResultStream<Context, Output> {
+        runStreamed(
+            agent,
+            modelInput: .text(input),
+            compatibilityInput: input,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails
+        )
+    }
+
+    public func runStreamed<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: [ModelInputItem],
+        context: Context,
+        maxTurns: Int = 10,
+        previousResponseID: String? = nil,
+        modelSettings: ModelSettings? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+    ) -> RunResultStream<Context, Output> {
+        runStreamed(
+            agent,
+            modelInput: .items(input),
+            compatibilityInput: nil,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails
+        )
+    }
+
+    private func runStreamed<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        modelInput: ModelInput,
+        compatibilityInput: String?,
+        context: Context,
+        maxTurns: Int,
+        previousResponseID: String?,
+        modelSettings: ModelSettings?,
+        inputGuardrails: [InputGuardrail<Context, Output>],
+        outputGuardrails: [OutputGuardrail<Context, Output>]
+    ) -> RunResultStream<Context, Output> {
         let state = RunResultStreamState(currentAgent: agent)
         let stream = AsyncThrowingStream<RunStreamEvent<Context, Output>, Error> { continuation in
             let task = Task {
                 do {
                     let result = try await self.runStreamedImpl(
                         agent,
-                        input: input,
+                        modelInput: modelInput,
+                        compatibilityInput: compatibilityInput,
                         context: context,
                         maxTurns: maxTurns,
                         previousResponseID: previousResponseID,
@@ -54,20 +102,68 @@ public actor Runner {
         inputGuardrails: [InputGuardrail<Context, Output>] = [],
         outputGuardrails: [OutputGuardrail<Context, Output>] = []
     ) async throws -> RunResult<Context, Output> {
+        try await run(
+            agent,
+            modelInput: .text(input),
+            compatibilityInput: input,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails
+        )
+    }
+
+    public func run<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: [ModelInputItem],
+        context: Context,
+        maxTurns: Int = 10,
+        previousResponseID: String? = nil,
+        modelSettings: ModelSettings? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+    ) async throws -> RunResult<Context, Output> {
+        try await run(
+            agent,
+            modelInput: .items(input),
+            compatibilityInput: nil,
+            context: context,
+            maxTurns: maxTurns,
+            previousResponseID: previousResponseID,
+            modelSettings: modelSettings,
+            inputGuardrails: inputGuardrails,
+            outputGuardrails: outputGuardrails
+        )
+    }
+
+    private func run<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        modelInput: ModelInput,
+        compatibilityInput: String?,
+        context: Context,
+        maxTurns: Int,
+        previousResponseID: String?,
+        modelSettings: ModelSettings?,
+        inputGuardrails: [InputGuardrail<Context, Output>],
+        outputGuardrails: [OutputGuardrail<Context, Output>]
+    ) async throws -> RunResult<Context, Output> {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
         }
 
+        let normalizedInputItems = normalizedInputItems(from: modelInput)
         let contextWrapper = RunContext(context)
         let inputGuardrailResults = try await runInputGuardrails(
             agent.inputGuardrails + inputGuardrails,
             contextWrapper: contextWrapper,
             agent: agent,
-            input: input
+            input: guardrailInputText(from: modelInput)
         )
         var rawResponses: [ModelResponse] = []
         var newItems: [RunItem] = []
-        var nextInput = ModelInput.text(input)
+        var nextInput = modelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
 
@@ -107,8 +203,12 @@ public actor Runner {
                 if let targetAgent = result.targetAgent {
                     currentAgent = targetAgent
                 }
-                nextInput = .functionCallOutputs(result.outputs)
-                nextPreviousResponseID = response.responseID
+                (nextInput, nextPreviousResponseID) = nextTurnInput(
+                    originalInputItems: normalizedInputItems,
+                    newItems: newItems,
+                    outputs: result.outputs,
+                    responseID: response.responseID
+                )
                 continue
             }
 
@@ -129,7 +229,8 @@ public actor Runner {
             )))
 
             return RunResult(
-                input: input,
+                input: compatibilityInput,
+                modelInput: modelInput,
                 finalOutput: finalOutput,
                 rawResponses: rawResponses,
                 newItems: newItems,
@@ -146,7 +247,8 @@ public actor Runner {
 
     private func runStreamedImpl<Context: Sendable, Output: Sendable>(
         _ agent: Agent<Context, Output>,
-        input: String,
+        modelInput: ModelInput,
+        compatibilityInput: String?,
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
@@ -160,16 +262,17 @@ public actor Runner {
             throw AgentError.maxTurnsExceeded
         }
 
+        let normalizedInputItems = normalizedInputItems(from: modelInput)
         let contextWrapper = RunContext(context)
         let inputGuardrailResults = try await runInputGuardrails(
             agent.inputGuardrails + inputGuardrails,
             contextWrapper: contextWrapper,
             agent: agent,
-            input: input
+            input: guardrailInputText(from: modelInput)
         )
         var rawResponses: [ModelResponse] = []
         var newItems: [RunItem] = []
-        var nextInput = ModelInput.text(input)
+        var nextInput = modelInput
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
 
@@ -220,8 +323,12 @@ public actor Runner {
                     await state.setCurrentAgent(targetAgent)
                     continuation.yield(.agentUpdatedStreamEvent(targetAgent))
                 }
-                nextInput = .functionCallOutputs(result.outputs)
-                nextPreviousResponseID = response.responseID
+                (nextInput, nextPreviousResponseID) = nextTurnInput(
+                    originalInputItems: normalizedInputItems,
+                    newItems: newItems,
+                    outputs: result.outputs,
+                    responseID: response.responseID
+                )
                 continue
             }
 
@@ -247,7 +354,8 @@ public actor Runner {
             )))
 
             return RunResult(
-                input: input,
+                input: compatibilityInput,
+                modelInput: modelInput,
                 finalOutput: finalOutput,
                 rawResponses: rawResponses,
                 newItems: newItems,
@@ -560,6 +668,60 @@ public actor Runner {
             .handoffRequested
         case .handoffOutput:
             .handoffOccurred
+        }
+    }
+
+    private func nextTurnInput(
+        originalInputItems: [ModelInputItem],
+        newItems: [RunItem],
+        outputs: [FunctionCallOutput],
+        responseID: String?
+    ) -> (ModelInput, String?) {
+        guard let responseID else {
+            return (.items(originalInputItems + newItems.compactMap(modelInputItem)), nil)
+        }
+        return (.functionCallOutputs(outputs), responseID)
+    }
+
+    private func normalizedInputItems(from input: ModelInput) -> [ModelInputItem] {
+        switch input {
+        case let .text(text):
+            [.message(role: "user", content: text)]
+        case let .items(items):
+            items
+        case let .functionCallOutputs(outputs):
+            outputs.map { .functionCallOutput(callID: $0.callID, output: $0.output) }
+        }
+    }
+
+    private func guardrailInputText(from input: ModelInput) -> String {
+        switch input {
+        case let .text(text):
+            text
+        case let .items(items):
+            items.compactMap { item in
+                if case let .message(_, content) = item {
+                    return content
+                }
+                return nil
+            }.joined(separator: "\n")
+        case let .functionCallOutputs(outputs):
+            outputs.map(\.output).joined(separator: "\n")
+        }
+    }
+
+    private func modelInputItem(from item: RunItem) -> ModelInputItem? {
+        switch item {
+        case let .messageOutput(message):
+            .message(role: "assistant", content: message.text)
+        case let .toolCall(call):
+            .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
+        case let .toolCallOutput(output):
+            .functionCallOutput(callID: output.callID, output: output.output)
+        case let .handoffCall(call):
+            .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
+        case let .handoffOutput(output):
+            .functionCallOutput(callID: output.callID, output: output.output)
         }
     }
 

@@ -71,6 +71,8 @@ public struct OpenAIResponsesModel: Model {
         switch input {
         case let .text(text):
             .text(text)
+        case let .items(items):
+            .items(items.map(openAIInputItem))
         case let .functionCallOutputs(outputs):
             .items(outputs.map { output in
                 .functionCallOutput(OpenAIResponseFunctionCallOutputInputItem(
@@ -78,6 +80,24 @@ public struct OpenAIResponsesModel: Model {
                     output: output.output
                 ))
             })
+        }
+    }
+
+    private func openAIInputItem(from item: ModelInputItem) -> OpenAIResponseInputItem {
+        switch item {
+        case let .message(role, content):
+            .message(OpenAIResponseInputMessage(role: role, content: content))
+        case let .functionCall(callID, name, arguments):
+            .functionCall(OpenAIResponseFunctionCallInputItem(
+                callID: callID,
+                name: name,
+                arguments: arguments
+            ))
+        case let .functionCallOutput(callID, output):
+            .functionCallOutput(OpenAIResponseFunctionCallOutputInputItem(
+                callID: callID,
+                output: output
+            ))
         }
     }
 

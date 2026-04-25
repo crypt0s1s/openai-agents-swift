@@ -1,5 +1,6 @@
 public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
-    public let input: String
+    public let input: String?
+    public let modelInput: ModelInput
     public let finalOutput: Output
     public let rawResponses: [ModelResponse]
     public let newItems: [RunItem]
@@ -10,7 +11,8 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
     public let outputGuardrailResults: [OutputGuardrailResult<Output>]
 
     init(
-        input: String,
+        input: String?,
+        modelInput: ModelInput,
         finalOutput: Output,
         rawResponses: [ModelResponse],
         newItems: [RunItem],
@@ -21,6 +23,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         outputGuardrailResults: [OutputGuardrailResult<Output>] = []
     ) {
         self.input = input
+        self.modelInput = modelInput
         self.finalOutput = finalOutput
         self.rawResponses = rawResponses
         self.newItems = newItems
@@ -29,5 +32,43 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         self.contextWrapper = contextWrapper
         self.inputGuardrailResults = inputGuardrailResults
         self.outputGuardrailResults = outputGuardrailResults
+    }
+
+    public var output: [ModelInputItem] {
+        newItems.compactMap(Self.modelInputItem)
+    }
+
+    public var history: [ModelInputItem] {
+        Self.normalizedInputItems(from: modelInput) + output
+    }
+
+    public func toInputList() -> [ModelInputItem] {
+        history
+    }
+
+    private static func normalizedInputItems(from input: ModelInput) -> [ModelInputItem] {
+        switch input {
+        case let .text(text):
+            [.message(role: "user", content: text)]
+        case let .items(items):
+            items
+        case let .functionCallOutputs(outputs):
+            outputs.map { .functionCallOutput(callID: $0.callID, output: $0.output) }
+        }
+    }
+
+    private static func modelInputItem(from item: RunItem) -> ModelInputItem? {
+        switch item {
+        case let .messageOutput(message):
+            .message(role: "assistant", content: message.text)
+        case let .toolCall(call):
+            .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
+        case let .toolCallOutput(output):
+            .functionCallOutput(callID: output.callID, output: output.output)
+        case let .handoffCall(call):
+            .functionCall(callID: call.callID, name: call.name, arguments: call.arguments)
+        case let .handoffOutput(output):
+            .functionCallOutput(callID: output.callID, output: output.output)
+        }
     }
 }

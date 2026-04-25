@@ -150,6 +150,33 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesReplayInputItems() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(input: .items([
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: #"{"city":"Sydney"}"#),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+        ])))
+
+        let request = try #require(transport.requests.first)
+        let body = try requestObject(from: request)
+        let input = try #require(body["input"] as? [[String: Any]])
+        #expect(input[0]["role"] as? String == "user")
+        #expect(input[0]["content"] as? String == "Weather?")
+        #expect(input[1]["type"] as? String == "function_call")
+        #expect(input[1]["call_id"] as? String == "call_1")
+        #expect(input[1]["name"] as? String == "get_weather")
+        #expect(input[1]["arguments"] as? String == #"{"city":"Sydney"}"#)
+        #expect(input[2]["type"] as? String == "function_call_output")
+        #expect(input[2]["call_id"] as? String == "call_1")
+        #expect(input[2]["output"] as? String == "sunny")
+    }
+
+    @Test
     func requestEncodesOutputFormatAsJSONSchemaTextConfig() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))

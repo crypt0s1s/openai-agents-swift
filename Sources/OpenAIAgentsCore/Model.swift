@@ -31,7 +31,14 @@ public enum ModelStreamEvent: Sendable {
 
 public enum ModelInput: Sendable, Equatable {
     case text(String)
+    case items([ModelInputItem])
     case functionCallOutputs([FunctionCallOutput])
+}
+
+public enum ModelInputItem: Sendable, Equatable {
+    case message(role: String, content: String)
+    case functionCall(callID: String, name: String, arguments: String)
+    case functionCallOutput(callID: String, output: String)
 }
 
 public struct FunctionCall: Sendable, Equatable {
