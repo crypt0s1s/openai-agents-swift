@@ -322,6 +322,7 @@ public actor Runner {
             let functionTools = functionTools(from: currentAgent.tools)
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
+            let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -366,6 +367,7 @@ public actor Runner {
                 tools: enabledTools.map(modelTool)
                     + hostedFileSearchTools.map(modelTool)
                     + hostedWebSearchTools.map(modelTool)
+                    + hostedCodeInterpreterTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -682,6 +684,7 @@ public actor Runner {
             let functionTools = functionTools(from: currentAgent.tools)
             let hostedFileSearchTools = fileSearchTools(from: currentAgent.tools)
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
+            let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -726,6 +729,7 @@ public actor Runner {
                 tools: enabledTools.map(modelTool)
                     + hostedFileSearchTools.map(modelTool)
                     + hostedWebSearchTools.map(modelTool)
+                    + hostedCodeInterpreterTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -1104,6 +1108,15 @@ public actor Runner {
         }
     }
 
+    private func codeInterpreterTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [CodeInterpreterTool] {
+        tools.compactMap { tool in
+            guard case let .codeInterpreter(codeInterpreterTool) = tool else {
+                return nil
+            }
+            return codeInterpreterTool
+        }
+    }
+
     private func modelRequestInclude(
         from fileSearchTools: [FileSearchTool],
         webSearchTools: [WebSearchTool]
@@ -1151,6 +1164,10 @@ public actor Runner {
 
     private func modelTool(_ tool: WebSearchTool) -> ModelTool {
         .webSearch(tool)
+    }
+
+    private func modelTool(_ tool: CodeInterpreterTool) -> ModelTool {
+        .codeInterpreter(tool)
     }
 
     private func enabledHandoffs<Context: Sendable, Output: Sendable>(

@@ -67,6 +67,7 @@ public enum ModelTool: Sendable, Equatable {
     case function(name: String, description: String?, parameters: JSONSchema, strict: Bool)
     case fileSearch(FileSearchTool)
     case webSearch(WebSearchTool)
+    case codeInterpreter(CodeInterpreterTool)
 }
 
 public enum ModelRequestInclude: Sendable, Equatable {

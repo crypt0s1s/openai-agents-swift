@@ -133,6 +133,24 @@ public struct OpenAIResponsesModel: Model {
                 },
                 externalWebAccess: tool.externalWebAccess
             ))
+        case let .codeInterpreter(tool):
+            .codeInterpreter(OpenAIResponseCodeInterpreterTool(
+                container: openAICodeInterpreterContainer(from: tool.container)
+            ))
+        }
+    }
+
+    private func openAICodeInterpreterContainer(
+        from container: CodeInterpreterContainer
+    ) -> OpenAIResponseCodeInterpreterContainer {
+        switch container {
+        case let .auto(fileIDs, memoryLimit):
+            .auto(
+                fileIDs: fileIDs,
+                memoryLimit: memoryLimit.map { OpenAIResponseCodeInterpreterMemoryLimit(rawValue: $0.rawValue) }
+            )
+        case let .id(id):
+            .id(id)
         }
     }
 

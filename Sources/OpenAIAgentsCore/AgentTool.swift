@@ -2,6 +2,7 @@ public enum AgentTool<Context: Sendable>: Sendable {
     case function(FunctionTool<Context>)
     case fileSearch(FileSearchTool)
     case webSearch(WebSearchTool)
+    case codeInterpreter(CodeInterpreterTool)
 }
 
 public struct FileSearchTool: Sendable, Equatable {
@@ -74,4 +75,34 @@ public struct WebSearchFilters: Sendable, Equatable {
     public init(allowedDomains: [String]) {
         self.allowedDomains = allowedDomains
     }
+}
+
+public struct CodeInterpreterTool: Sendable, Equatable {
+    public let container: CodeInterpreterContainer
+
+    public init(container: CodeInterpreterContainer = .auto()) {
+        self.container = container
+    }
+}
+
+public enum CodeInterpreterContainer: Sendable, Equatable {
+    case auto(fileIDs: [String] = [], memoryLimit: CodeInterpreterMemoryLimit? = nil)
+    case id(String)
+}
+
+public struct CodeInterpreterMemoryLimit: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+
+    public init(rawValue: String) {
+        self.rawValue = rawValue
+    }
+
+    public init(stringLiteral value: String) {
+        self.rawValue = value
+    }
+
+    public static let oneGB: Self = "1g"
+    public static let fourGB: Self = "4g"
+    public static let sixteenGB: Self = "16g"
+    public static let sixtyFourGB: Self = "64g"
 }

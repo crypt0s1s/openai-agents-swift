@@ -149,6 +149,27 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunSendsCodeInterpreterToolToModel() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done")),
+        ])
+        let codeInterpreter = CodeInterpreterTool(container: .id("cntr_123"))
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.codeInterpreter(codeInterpreter)]
+        )
+
+        let stream = await Runner().runStreamed(agent, input: "Run code", context: ())
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.codeInterpreter(codeInterpreter)])
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
     func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([

@@ -425,6 +425,28 @@ struct RunnerTests {
     }
 
     @Test
+    func runnerSendsCodeInterpreterToolToModel() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let codeInterpreter = CodeInterpreterTool(container: .auto(
+            fileIDs: ["file_123"],
+            memoryLimit: .fourGB
+        ))
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            tools: [.codeInterpreter(codeInterpreter)]
+        )
+
+        _ = try await Runner().run(agent, input: "Run code", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.codeInterpreter(codeInterpreter)])
+        #expect(requests.first?.include.isEmpty == true)
+    }
+
+    @Test
     func runnerOmitsWebSearchIncludeWhenSourcesAreNotRequested() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
@@ -442,7 +464,7 @@ struct RunnerTests {
     }
 
     @Test
-    func disabledFunctionToolsAreFilteredWhileFileSearchRemainsInRequest() async throws {
+    func disabledFunctionToolsAreFilteredWhileHostedToolsRemainInRequest() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
         ])
@@ -455,19 +477,27 @@ struct RunnerTests {
             return "unexpected"
         }
         let fileSearch = FileSearchTool(vectorStoreIDs: ["vs_123"])
+        let webSearch = WebSearchTool()
+        let codeInterpreter = CodeInterpreterTool(container: .id("cntr_123"))
         let agent = TextAgent<Void>(
             name: "test",
             model: model,
             tools: [
                 .function(disabledTool),
                 .fileSearch(fileSearch),
+                .webSearch(webSearch),
+                .codeInterpreter(codeInterpreter),
             ]
         )
 
         _ = try await Runner().run(agent, input: "Search docs", context: ())
 
         let requests = await model.requests
-        #expect(requests.first?.tools == [.fileSearch(fileSearch)])
+        #expect(requests.first?.tools == [
+            .fileSearch(fileSearch),
+            .webSearch(webSearch),
+            .codeInterpreter(codeInterpreter),
+        ])
     }
 
     @Test
@@ -509,6 +539,32 @@ struct RunnerTests {
         )
 
         let result = try await Runner().run(agent, input: "Search web", context: ())
+
+        #expect(result.finalOutput == "Done")
+        #expect(result.toolInputGuardrailResults.isEmpty)
+        #expect(result.toolOutputGuardrailResults.isEmpty)
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(
+                agent: RunItemAgent(name: "test"),
+                text: "Done",
+                responseID: "resp_123"
+            )),
+        ])
+    }
+
+    @Test
+    func codeInterpreterDoesNotTriggerFunctionToolUseBehaviorOrGuardrails() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [.codeInterpreter(CodeInterpreterTool())]
+        )
+
+        let result = try await Runner().run(agent, input: "Run code", context: ())
 
         #expect(result.finalOutput == "Done")
         #expect(result.toolInputGuardrailResults.isEmpty)

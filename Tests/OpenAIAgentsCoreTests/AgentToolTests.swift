@@ -6,6 +6,30 @@ import Testing
 @Suite
 struct AgentToolTests {
     @Test
+    func codeInterpreterToolDefaultsToAutoContainer() {
+        let tool = CodeInterpreterTool()
+
+        #expect(tool.container == .auto(fileIDs: [], memoryLimit: nil))
+    }
+
+    @Test
+    func codeInterpreterToolStoresExplicitContainerID() {
+        let tool = CodeInterpreterTool(container: .id("cntr_123"))
+
+        #expect(tool.container == .id("cntr_123"))
+    }
+
+    @Test
+    func codeInterpreterToolStoresAutoFilesAndMemoryLimit() {
+        let tool = CodeInterpreterTool(container: .auto(
+            fileIDs: ["file_123"],
+            memoryLimit: .fourGB
+        ))
+
+        #expect(tool.container == .auto(fileIDs: ["file_123"], memoryLimit: .fourGB))
+    }
+
+    @Test
     func webSearchToolDefaultsAndStoresProperties() {
         let defaults = WebSearchTool()
         #expect(defaults.searchContextSize == .medium)

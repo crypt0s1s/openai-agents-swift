@@ -300,6 +300,71 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesDefaultCodeInterpreterTool() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.codeInterpreter(CodeInterpreterTool())]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "code_interpreter")
+        let container = try #require(tool["container"] as? [String: Any])
+        #expect(container.keys.sorted() == ["type"])
+        #expect(container["type"] as? String == "auto")
+    }
+
+    @Test
+    func requestEncodesCodeInterpreterExistingContainerID() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.codeInterpreter(CodeInterpreterTool(container: .id("cntr_123")))]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "code_interpreter")
+        #expect(tool["container"] as? String == "cntr_123")
+    }
+
+    @Test
+    func requestEncodesCodeInterpreterAutoFilesAndMemoryLimit() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [.codeInterpreter(CodeInterpreterTool(container: .auto(
+                fileIDs: ["file_123"],
+                memoryLimit: .fourGB
+            )))]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "code_interpreter")
+        let container = try #require(tool["container"] as? [String: Any])
+        #expect(container["type"] as? String == "auto")
+        #expect(container["file_ids"] as? [String] == ["file_123"])
+        #expect(container["memory_limit"] as? String == "4g")
+    }
+
+    @Test
     func requestEncodesFunctionAndFileSearchToolsTogether() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Hello"))
