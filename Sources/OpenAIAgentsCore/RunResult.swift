@@ -7,6 +7,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
     public let lastResponseID: String?
     public let lastAgent: Agent<Context, Output>
     public let contextWrapper: RunContext<Context>
+    public let usage: Usage
     public let inputGuardrailResults: [InputGuardrailResult]
     public let outputGuardrailResults: [OutputGuardrailResult<Output>]
     public let toolInputGuardrailResults: [ToolInputGuardrailResult]
@@ -21,6 +22,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         lastResponseID: String?,
         lastAgent: Agent<Context, Output>,
         contextWrapper: RunContext<Context>,
+        usage: Usage? = nil,
         inputGuardrailResults: [InputGuardrailResult] = [],
         outputGuardrailResults: [OutputGuardrailResult<Output>] = [],
         toolInputGuardrailResults: [ToolInputGuardrailResult] = [],
@@ -34,6 +36,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         self.lastResponseID = lastResponseID
         self.lastAgent = lastAgent
         self.contextWrapper = contextWrapper
+        self.usage = usage ?? contextWrapper.usage
         self.inputGuardrailResults = inputGuardrailResults
         self.outputGuardrailResults = outputGuardrailResults
         self.toolInputGuardrailResults = toolInputGuardrailResults

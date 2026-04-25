@@ -190,7 +190,7 @@ public actor Runner {
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
         let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
-        let contextWrapper = RunContext(context)
+        var contextWrapper = RunContext(context)
         let inputGuardrailResults: [InputGuardrailResult]
         do {
             inputGuardrailResults = try await runInputGuardrails(
@@ -235,6 +235,7 @@ public actor Runner {
                 modelSettings: modelSettings
             ))
             rawResponses.append(response)
+            contextWrapper.usage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
                 guard turn < maxTurns - 1 else {
@@ -332,7 +333,7 @@ public actor Runner {
         let sessionHistory = try await session?.getItems(limit: sessionSettings?.limit) ?? []
         let preparedModelInput: ModelInput = session == nil ? modelInput : .items(sessionHistory + currentInputItemsForSession)
         let normalizedInputItems = normalizedInputItems(from: preparedModelInput)
-        let contextWrapper = RunContext(context)
+        var contextWrapper = RunContext(context)
         let inputGuardrailResults: [InputGuardrailResult]
         do {
             inputGuardrailResults = try await runInputGuardrails(
@@ -381,6 +382,7 @@ public actor Runner {
                 continuation: continuation
             )
             rawResponses.append(response)
+            contextWrapper.usage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
                 guard turn < maxTurns - 1 else {

@@ -39,6 +39,42 @@ struct OpenAIResponsesModelStreamingTests {
     }
 
     @Test
+    func streamResponseMapsCompletedResponseUsage() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            streamChunk(#"{"type":"response.output_text.delta","delta":"Hello"}"#),
+            streamChunk(#"{"type":"response.completed","response":{"id":"resp_1","output_text":"Hello","usage":{"input_tokens":3,"output_tokens":4,"total_tokens":7}}}"#),
+            OpenAIStreamChunk(data: Data("[DONE]".utf8)),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let events = try await collect(model.streamResponse(ModelRequest(input: "Hi")))
+
+        #expect(completedResponses(in: events) == [
+            ModelResponse(
+                responseID: "resp_1",
+                outputText: "Hello",
+                usage: Usage(requests: 1, inputTokens: 3, outputTokens: 4, totalTokens: 7)
+            ),
+        ])
+    }
+
+    @Test
+    func streamResponseMissingCompletedUsageMapsToZeroUsage() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            streamChunk(#"{"type":"response.completed","response":{"id":"resp_1","output_text":"Hello"}}"#),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let events = try await collect(model.streamResponse(ModelRequest(input: "Hi")))
+
+        #expect(completedResponses(in: events).first?.usage == Usage())
+    }
+
+    @Test
     func streamResponseAccumulatesFunctionCallArguments() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueStream(chunks: [

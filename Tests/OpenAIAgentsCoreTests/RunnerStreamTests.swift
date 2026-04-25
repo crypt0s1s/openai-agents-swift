@@ -55,6 +55,35 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunAggregatesCompletedResponseUsageOnly() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .raw(type: "usage.delta", data: "ignored"),
+            .textDelta("Hel"),
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                outputText: "Hello",
+                usage: Usage(requests: 1, inputTokens: 3, outputTokens: 4, totalTokens: 7)
+            )),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: ())
+
+        _ = try await collect(stream)
+
+        let result = try #require(await stream.finalResult)
+        #expect(result.usage == Usage(
+            requests: 1,
+            inputTokens: 3,
+            outputTokens: 4,
+            totalTokens: 7,
+            requestUsageEntries: [
+                RequestUsage(inputTokens: 3, outputTokens: 4, totalTokens: 7),
+            ]
+        ))
+    }
+
+    @Test
     func streamedRunPassesResolvedModelSettingsToStreamResponse() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
@@ -146,6 +175,43 @@ struct RunnerStreamTests {
             )),
             .toolCallOutput(ToolCallOutputItem(agent: RunItemAgent(name: "test"), callID: "call_1", output: "sunny")),
             .messageOutput(MessageOutputItem(agent: RunItemAgent(name: "test"), text: "Done", responseID: "resp_2")),
+        ])
+    }
+
+    @Test
+    func streamedToolLoopAggregatesCompletedResponsesOnceEach() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")],
+                usage: Usage(requests: 1, inputTokens: 2, outputTokens: 3, totalTokens: 5)
+            )),
+        ])
+        await model.enqueueStreamResponse([
+            .textDelta("Done"),
+            .completed(ModelResponse(
+                responseID: "resp_2",
+                outputText: "Done",
+                usage: Usage(requests: 1, inputTokens: 7, outputTokens: 11, totalTokens: 18)
+            )),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: ())
+
+        _ = try await collect(stream)
+
+        let result = try #require(await stream.finalResult)
+        #expect(result.usage.requests == 2)
+        #expect(result.usage.inputTokens == 9)
+        #expect(result.usage.outputTokens == 14)
+        #expect(result.usage.totalTokens == 23)
+        #expect(result.usage.requestUsageEntries == [
+            RequestUsage(inputTokens: 2, outputTokens: 3, totalTokens: 5),
+            RequestUsage(inputTokens: 7, outputTokens: 11, totalTokens: 18),
         ])
     }
 

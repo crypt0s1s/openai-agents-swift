@@ -133,10 +133,17 @@ public struct ModelResponse: Sendable, Equatable {
     public let responseID: String?
     public let outputText: String?
     public let functionCalls: [FunctionCall]
+    public let usage: Usage
 
-    public init(responseID: String? = nil, outputText: String? = nil, functionCalls: [FunctionCall] = []) {
+    public init(
+        responseID: String? = nil,
+        outputText: String? = nil,
+        functionCalls: [FunctionCall] = [],
+        usage: Usage = Usage()
+    ) {
         self.responseID = responseID
         self.outputText = outputText
         self.functionCalls = functionCalls
+        self.usage = usage
     }
 }

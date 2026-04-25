@@ -39,6 +39,85 @@ struct RunnerTests {
     }
 
     @Test
+    func runAggregatesSingleResponseUsage() async throws {
+        let usage = Usage(requests: 1, inputTokens: 3, outputTokens: 4, totalTokens: 7)
+        let expectedUsage = Usage(
+            requests: 1,
+            inputTokens: 3,
+            outputTokens: 4,
+            totalTokens: 7,
+            requestUsageEntries: [
+                RequestUsage(inputTokens: 3, outputTokens: 4, totalTokens: 7),
+            ]
+        )
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Hello", usage: usage),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let result = try await Runner().run(agent, input: "Hi", context: ())
+
+        #expect(result.usage == expectedUsage)
+        #expect(result.contextWrapper.usage == expectedUsage)
+    }
+
+    @Test
+    func runAggregatesToolLoopUsageAndToolCanReadPriorUsage() async throws {
+        let recorder = UsageRecorder()
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "read_usage", arguments: "{}")],
+                usage: Usage(requests: 1, inputTokens: 2, outputTokens: 3, totalTokens: 5)
+            ),
+            ModelResponse(
+                responseID: "resp_2",
+                outputText: "Done",
+                usage: Usage(requests: 1, inputTokens: 7, outputTokens: 11, totalTokens: 18)
+            ),
+        ])
+        let tool = FunctionTool<Void>(name: "read_usage", parameters: objectSchema) { context, _ in
+            await recorder.record(context.usage)
+            return "ok"
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+
+        let result = try await Runner().run(agent, input: "Use tool", context: ())
+
+        #expect(await recorder.values == [
+            Usage(
+                requests: 1,
+                inputTokens: 2,
+                outputTokens: 3,
+                totalTokens: 5,
+                requestUsageEntries: [
+                    RequestUsage(inputTokens: 2, outputTokens: 3, totalTokens: 5),
+                ]
+            ),
+        ])
+        #expect(result.usage.requests == 2)
+        #expect(result.usage.inputTokens == 9)
+        #expect(result.usage.outputTokens == 14)
+        #expect(result.usage.totalTokens == 23)
+        #expect(result.usage.requestUsageEntries == [
+            RequestUsage(inputTokens: 2, outputTokens: 3, totalTokens: 5),
+            RequestUsage(inputTokens: 7, outputTokens: 11, totalTokens: 18),
+        ])
+    }
+
+    @Test
+    func runWithMissingUsageStaysZero() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_123", outputText: "Hello"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let result = try await Runner().run(agent, input: "Hi", context: ())
+
+        #expect(result.usage == Usage())
+    }
+
+    @Test
     func itemInputOverloadSendsItemsToModelAndClearsCompatibilityInput() async throws {
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Continued"),
@@ -1454,6 +1533,14 @@ private actor ToolRecorder {
 
     func append(_ value: String) {
         values.append(value)
+    }
+}
+
+private actor UsageRecorder {
+    private(set) var values: [Usage] = []
+
+    func record(_ usage: Usage) {
+        values.append(usage)
     }
 }
 

@@ -180,7 +180,8 @@ public struct OpenAIResponsesModel: Model {
         ModelResponse(
             responseID: response.id,
             outputText: response.outputText,
-            functionCalls: functionCalls(from: response)
+            functionCalls: functionCalls(from: response),
+            usage: usage(from: response.usage)
         )
     }
 
@@ -194,7 +195,21 @@ public struct OpenAIResponsesModel: Model {
                     name: functionCall.name,
                     arguments: functionCall.arguments
                 )
-            }
+            },
+            usage: usage(from: accumulator.completedResponse?.usage)
+        )
+    }
+
+    private func usage(from usage: OpenAIResponseUsage?) -> Usage {
+        guard let usage else {
+            return Usage()
+        }
+
+        return Usage(
+            requests: 1,
+            inputTokens: usage.inputTokens ?? 0,
+            outputTokens: usage.outputTokens ?? 0,
+            totalTokens: usage.totalTokens ?? 0
         )
     }
 }

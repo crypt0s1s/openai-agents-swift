@@ -45,6 +45,41 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func responseUsageMapsToModelResponseUsage() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_usage",
+              "status": "completed",
+              "output_text": "Hello",
+              "usage": { "input_tokens": 3, "output_tokens": 4, "total_tokens": 7 }
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: "Hello"))
+
+        #expect(response.usage == Usage(requests: 1, inputTokens: 3, outputTokens: 4, totalTokens: 7))
+    }
+
+    @Test
+    func missingResponseUsageMapsToZeroUsage() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(id: "resp_123", outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: "Hello"))
+
+        #expect(response.usage == Usage())
+    }
+
+    @Test
     func nestedOutputTextMapsThroughOpenAIResponseOutputText() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(OpenAIHTTPResponse(
