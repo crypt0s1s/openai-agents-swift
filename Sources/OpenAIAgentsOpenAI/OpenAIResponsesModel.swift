@@ -11,19 +11,53 @@ public struct OpenAIResponsesModel: Model {
     }
 
     public func getResponse(_ request: ModelRequest) async throws -> ModelResponse {
-        let response = try await client.responses.create(OpenAIResponseCreateRequest(
+        let response = try await client.responses.create(openAIRequest(from: request))
+
+        return modelResponse(from: response)
+    }
+
+    public func streamResponse(_ request: ModelRequest) -> AsyncThrowingStream<ModelStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    var accumulator = OpenAIResponseStreamAccumulator()
+                    var didYieldCompleted = false
+                    for try await event in client.responses.createStreaming(openAIRequest(from: request)) {
+                        continuation.yield(.raw(type: event.type, data: event))
+                        try accumulator.process(event)
+
+                        if event.type == "response.output_text.delta", let delta = event.delta ?? event.text {
+                            continuation.yield(.textDelta(delta))
+                        }
+
+                        if event.type == "response.completed" {
+                            continuation.yield(.completed(modelResponse(from: accumulator)))
+                            didYieldCompleted = true
+                        }
+                    }
+                    guard didYieldCompleted else {
+                        throw AgentError.missingFinalOutput
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+
+    private func openAIRequest(from request: ModelRequest) -> OpenAIResponseCreateRequest {
+        OpenAIResponseCreateRequest(
             model: model,
             input: openAIInput(from: request.input),
             instructions: request.systemInstructions,
             previousResponseID: request.previousResponseID,
             tools: request.tools.map(openAITool),
             text: openAITextConfig(from: request.outputFormat)
-        ))
-
-        return ModelResponse(
-            responseID: response.id,
-            outputText: response.outputText,
-            functionCalls: functionCalls(from: response)
         )
     }
 
@@ -99,5 +133,27 @@ public struct OpenAIResponsesModel: Model {
                     arguments: item.arguments
                 )
             } ?? []
+    }
+
+    private func modelResponse(from response: OpenAIResponse) -> ModelResponse {
+        ModelResponse(
+            responseID: response.id,
+            outputText: response.outputText,
+            functionCalls: functionCalls(from: response)
+        )
+    }
+
+    private func modelResponse(from accumulator: OpenAIResponseStreamAccumulator) -> ModelResponse {
+        ModelResponse(
+            responseID: accumulator.completedResponse?.id,
+            outputText: accumulator.outputText.isEmpty ? accumulator.completedResponse?.outputText : accumulator.outputText,
+            functionCalls: accumulator.functionCalls.map { functionCall in
+                FunctionCall(
+                    callID: functionCall.callID,
+                    name: functionCall.name,
+                    arguments: functionCall.arguments
+                )
+            }
+        )
     }
 }

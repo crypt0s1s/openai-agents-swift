@@ -1,5 +1,32 @@
 public protocol Model: Sendable {
     func getResponse(_ request: ModelRequest) async throws -> ModelResponse
+    func streamResponse(_ request: ModelRequest) -> AsyncThrowingStream<ModelStreamEvent, Error>
+}
+
+public extension Model {
+    func streamResponse(_ request: ModelRequest) -> AsyncThrowingStream<ModelStreamEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task {
+                do {
+                    let response = try await getResponse(request)
+                    continuation.yield(.completed(response))
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+    }
+}
+
+public enum ModelStreamEvent: Sendable {
+    case raw(type: String, data: any Sendable)
+    case textDelta(String)
+    case completed(ModelResponse)
 }
 
 public enum ModelInput: Sendable, Equatable {

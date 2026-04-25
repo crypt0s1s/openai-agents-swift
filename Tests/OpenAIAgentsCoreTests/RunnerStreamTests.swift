@@ -1,0 +1,257 @@
+import OpenAIAgentsCore
+import OpenAIAgentsTesting
+import Testing
+
+@Suite
+struct RunnerStreamTests {
+    @Test
+    func inputGuardrailTripwirePreventsModelStreamingAndYieldsNoEvents() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "unused"),
+        ])
+        let guardrail = InputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, inputGuardrails: [guardrail])
+        let stream = await Runner().runStreamed(agent, input: "Hello", context: ())
+
+        var eventCount = 0
+        do {
+            for try await _ in stream {
+                eventCount += 1
+            }
+            Issue.record("Expected input guardrail tripwire")
+        } catch is InputGuardrailTripwireTriggered {
+            #expect(eventCount == 0)
+        }
+
+        #expect(await model.streamResponseCount == 0)
+        #expect(await stream.finalResult == nil)
+    }
+
+    @Test
+    func textDeltasAndCompletedResponseProduceFinalResult() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .textDelta("Hel"),
+            .textDelta("lo"),
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: ())
+
+        let events = try await collect(stream)
+
+        #expect(events.count == 4)
+        #expect(textDeltas(in: events) == ["Hel", "lo"])
+        #expect(runItemNames(in: events) == [.messageOutputCreated])
+        let result = try #require(await stream.finalResult)
+        #expect(await stream.isComplete)
+        #expect(result.finalOutput == "Hello")
+        #expect(result.rawResponses == [ModelResponse(responseID: "resp_1", outputText: "Hello")])
+        #expect(result.newItems == [
+            .messageOutput(MessageOutputItem(agent: RunItemAgent(name: "test"), text: "Hello", responseID: "resp_1")),
+        ])
+    }
+
+    @Test
+    func outputGuardrailTripwireThrowsDuringFinalization() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "blocked")),
+        ])
+        let guardrail = OutputGuardrail<Void, String>(name: "block") { _, _, _ in
+            GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, outputGuardrails: [guardrail])
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: ())
+
+        do {
+            _ = try await collect(stream)
+            Issue.record("Expected output guardrail tripwire")
+        } catch is OutputGuardrailTripwireTriggered<String> {
+            #expect(await stream.finalResult == nil)
+        }
+    }
+
+    @Test
+    func streamedFunctionCallEmitsToolEventsThenFinalResponse() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        await model.enqueueStreamResponse([
+            .textDelta("Done"),
+            .completed(ModelResponse(responseID: "resp_2", outputText: "Done")),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: ())
+
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.toolCalled, .toolOutput, .messageOutputCreated])
+        let result = try #require(await stream.finalResult)
+        #expect(result.finalOutput == "Done")
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                name: "get_weather",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(agent: RunItemAgent(name: "test"), callID: "call_1", output: "sunny")),
+            .messageOutput(MessageOutputItem(agent: RunItemAgent(name: "test"), text: "Done", responseID: "resp_2")),
+        ])
+    }
+
+    @Test
+    func streamedHandoffEmitsHandoffEventsAgentUpdateThenTargetFinalResponse() async throws {
+        let sourceModel = FakeModel()
+        await sourceModel.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            )),
+        ])
+        let targetModel = FakeModel()
+        await targetModel.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_2", outputText: "Target answer")),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            handoffs: [Handoff(agent: target)]
+        )
+        let stream = await Runner().runStreamed(source, input: "Transfer", context: ())
+
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.handoffRequested, .handoffOccurred, .messageOutputCreated])
+        #expect(agentUpdateNames(in: events) == ["Target"])
+        let result = try #require(await stream.finalResult)
+        #expect(result.lastAgent.name == "Target")
+        #expect(result.finalOutput == "Target answer")
+    }
+
+    @Test
+    func maxTurnsThrowsWhenStreamedFunctionCallRequiresAnotherTurn() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "unused"
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), maxTurns: 1)
+
+        await #expect(throws: AgentError.maxTurnsExceeded) {
+            _ = try await collect(stream)
+        }
+    }
+
+    @Test
+    func structuredOutputParsesFromCompletedStreamedResponse() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: #"{"answer":"42"}"#)),
+        ])
+        let agent = Agent<Void, Answer>(
+            name: "test",
+            model: model,
+            outputSchema: answerOutputSchema
+        )
+        let stream = await Runner().runStreamed(agent, input: "Answer?", context: ())
+
+        _ = try await collect(stream)
+
+        let result = try #require(await stream.finalResult)
+        #expect(result.finalOutput == Answer(answer: "42"))
+    }
+
+    private func collect<Context: Sendable, Output: Sendable>(
+        _ stream: RunResultStream<Context, Output>
+    ) async throws -> [RunStreamEvent<Context, Output>] {
+        var events: [RunStreamEvent<Context, Output>] = []
+        for try await event in stream {
+            events.append(event)
+        }
+        return events
+    }
+
+    private func textDeltas<Context: Sendable, Output: Sendable>(
+        in events: [RunStreamEvent<Context, Output>]
+    ) -> [String] {
+        events.compactMap { event in
+            guard case let .rawModelStreamEvent(.textDelta(delta)) = event else {
+                return nil
+            }
+            return delta
+        }
+    }
+
+    private func runItemNames<Context: Sendable, Output: Sendable>(
+        in events: [RunStreamEvent<Context, Output>]
+    ) -> [RunItemStreamEventName] {
+        events.compactMap { event in
+            guard case let .runItemStreamEvent(runItemEvent) = event else {
+                return nil
+            }
+            return runItemEvent.name
+        }
+    }
+
+    private func agentUpdateNames<Context: Sendable, Output: Sendable>(
+        in events: [RunStreamEvent<Context, Output>]
+    ) -> [String] {
+        events.compactMap { event in
+            guard case let .agentUpdatedStreamEvent(agent) = event else {
+                return nil
+            }
+            return agent.name
+        }
+    }
+
+    private var objectSchema: JSONSchema {
+        [
+            "type": .string("object"),
+            "properties": .object([:]),
+            "additionalProperties": .bool(false),
+        ]
+    }
+
+    private var answerSchema: JSONSchema {
+        [
+            "type": .string("object"),
+            "properties": .object([
+                "answer": .object(["type": .string("string")]),
+            ]),
+            "required": .array([.string("answer")]),
+            "additionalProperties": .bool(false),
+        ]
+    }
+
+    private var answerOutputSchema: OutputSchema<Answer> {
+        OutputSchema(
+            name: "Answer",
+            description: "Answer schema.",
+            schema: answerSchema,
+            strict: true
+        )
+    }
+}
+
+private struct Answer: Decodable, Equatable, Sendable {
+    let answer: String
+}

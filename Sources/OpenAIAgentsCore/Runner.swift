@@ -3,6 +3,45 @@ import Foundation
 public actor Runner {
     public init() {}
 
+    public func runStreamed<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: String,
+        context: Context,
+        maxTurns: Int = 10,
+        previousResponseID: String? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = []
+    ) -> RunResultStream<Context, Output> {
+        let state = RunResultStreamState(currentAgent: agent)
+        let stream = AsyncThrowingStream<RunStreamEvent<Context, Output>, Error> { continuation in
+            let task = Task {
+                do {
+                    let result = try await self.runStreamedImpl(
+                        agent,
+                        input: input,
+                        context: context,
+                        maxTurns: maxTurns,
+                        previousResponseID: previousResponseID,
+                        inputGuardrails: inputGuardrails,
+                        outputGuardrails: outputGuardrails,
+                        state: state,
+                        continuation: continuation
+                    )
+                    await state.complete(with: result)
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+
+            continuation.onTermination = { _ in
+                task.cancel()
+            }
+        }
+
+        return RunResultStream(stream: stream, state: state)
+    }
+
     public func run<Context: Sendable, Output: Sendable>(
         _ agent: Agent<Context, Output>,
         input: String,
@@ -99,6 +138,141 @@ public actor Runner {
         }
 
         throw AgentError.maxTurnsExceeded
+    }
+
+    private func runStreamedImpl<Context: Sendable, Output: Sendable>(
+        _ agent: Agent<Context, Output>,
+        input: String,
+        context: Context,
+        maxTurns: Int,
+        previousResponseID: String?,
+        inputGuardrails: [InputGuardrail<Context, Output>],
+        outputGuardrails: [OutputGuardrail<Context, Output>],
+        state: RunResultStreamState<Context, Output>,
+        continuation: AsyncThrowingStream<RunStreamEvent<Context, Output>, Error>.Continuation
+    ) async throws -> RunResult<Context, Output> {
+        guard maxTurns >= 1 else {
+            throw AgentError.maxTurnsExceeded
+        }
+
+        let contextWrapper = RunContext(context)
+        let inputGuardrailResults = try await runInputGuardrails(
+            agent.inputGuardrails + inputGuardrails,
+            contextWrapper: contextWrapper,
+            agent: agent,
+            input: input
+        )
+        var rawResponses: [ModelResponse] = []
+        var newItems: [RunItem] = []
+        var nextInput = ModelInput.text(input)
+        var nextPreviousResponseID = previousResponseID
+        var currentAgent = agent
+
+        for turn in 0..<maxTurns {
+            let outputFormat = currentAgent.outputSchema?.modelOutputFormat
+            let runItemAgent = RunItemAgent(name: currentAgent.name)
+            let enabledTools = await enabledTools(from: currentAgent.tools, contextWrapper: contextWrapper)
+            let enabledHandoffs = await enabledHandoffs(
+                from: currentAgent.handoffs,
+                currentAgent: currentAgent,
+                contextWrapper: contextWrapper
+            )
+            let response = try await streamedResponse(
+                from: currentAgent.model,
+                request: ModelRequest(
+                    systemInstructions: currentAgent.instructions,
+                    input: nextInput,
+                    previousResponseID: nextPreviousResponseID,
+                    tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
+                    outputFormat: outputFormat
+                ),
+                continuation: continuation
+            )
+            rawResponses.append(response)
+
+            if !response.functionCalls.isEmpty {
+                guard turn < maxTurns - 1 else {
+                    throw AgentError.maxTurnsExceeded
+                }
+
+                let result = try await invokeFunctionCalls(
+                    response.functionCalls,
+                    enabledTools: enabledTools,
+                    enabledHandoffs: enabledHandoffs,
+                    contextWrapper: contextWrapper,
+                    agent: runItemAgent,
+                    responseID: response.responseID,
+                    newItems: &newItems
+                ) { item in
+                    continuation.yield(.runItemStreamEvent(RunItemStreamEvent(
+                        name: self.streamEventName(for: item),
+                        item: item
+                    )))
+                }
+                if let targetAgent = result.targetAgent {
+                    currentAgent = targetAgent
+                    await state.setCurrentAgent(targetAgent)
+                    continuation.yield(.agentUpdatedStreamEvent(targetAgent))
+                }
+                nextInput = .functionCallOutputs(result.outputs)
+                nextPreviousResponseID = response.responseID
+                continue
+            }
+
+            guard let outputText = response.outputText, !outputText.isEmpty else {
+                throw AgentError.missingFinalOutput
+            }
+            let finalOutput = try finalOutput(from: outputText, outputSchema: currentAgent.outputSchema)
+            let outputGuardrailResults = try await runOutputGuardrails(
+                currentAgent.outputGuardrails + outputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: currentAgent,
+                output: finalOutput
+            )
+            let item = RunItem.messageOutput(MessageOutputItem(
+                agent: runItemAgent,
+                text: outputText,
+                responseID: response.responseID
+            ))
+            newItems.append(item)
+            continuation.yield(.runItemStreamEvent(RunItemStreamEvent(
+                name: .messageOutputCreated,
+                item: item
+            )))
+
+            return RunResult(
+                input: input,
+                finalOutput: finalOutput,
+                rawResponses: rawResponses,
+                newItems: newItems,
+                lastResponseID: response.responseID,
+                lastAgent: currentAgent,
+                contextWrapper: contextWrapper,
+                inputGuardrailResults: inputGuardrailResults,
+                outputGuardrailResults: outputGuardrailResults
+            )
+        }
+
+        throw AgentError.maxTurnsExceeded
+    }
+
+    private func streamedResponse<Context: Sendable, Output: Sendable>(
+        from model: any Model,
+        request: ModelRequest,
+        continuation: AsyncThrowingStream<RunStreamEvent<Context, Output>, Error>.Continuation
+    ) async throws -> ModelResponse {
+        var completedResponse: ModelResponse?
+        for try await event in model.streamResponse(request) {
+            continuation.yield(.rawModelStreamEvent(event))
+            if case let .completed(response) = event {
+                completedResponse = response
+            }
+        }
+
+        guard let completedResponse else {
+            throw AgentError.missingFinalOutput
+        }
+        return completedResponse
     }
 
     private func runInputGuardrails<Context: Sendable, Output: Sendable>(
@@ -261,7 +435,8 @@ public actor Runner {
         contextWrapper: RunContext<Context>,
         agent: RunItemAgent,
         responseID: String?,
-        newItems: inout [RunItem]
+        newItems: inout [RunItem],
+        onNewItem: ((RunItem) -> Void)? = nil
     ) async throws -> FunctionCallInvocationResult<Context, Output> {
         var validatedCalls: [ValidatedFunctionCall<Context, Output>] = []
         for functionCall in functionCalls {
@@ -286,22 +461,22 @@ public actor Runner {
         for call in validatedCalls {
             switch call {
             case .tool:
-                newItems.append(.toolCall(ToolCallItem(
+                appendRunItem(.toolCall(ToolCallItem(
                     agent: agent,
                     callID: call.callID,
                     name: call.name,
                     arguments: call.arguments,
                     responseID: responseID
-                )))
+                )), to: &newItems, onNewItem: onNewItem)
             case let .handoff(_, _, _, handoff):
-                newItems.append(.handoffCall(HandoffCallItem(
+                appendRunItem(.handoffCall(HandoffCallItem(
                     agent: agent,
                     targetAgent: RunItemAgent(name: handoff.agentName),
                     callID: call.callID,
                     name: call.name,
                     arguments: call.arguments,
                     responseID: responseID
-                )))
+                )), to: &newItems, onNewItem: onNewItem)
             }
         }
 
@@ -313,11 +488,11 @@ public actor Runner {
             do {
                 let output = try await tool.invoke(contextWrapper, arguments)
                 outputs.append(FunctionCallOutput(callID: callID, output: output))
-                newItems.append(.toolCallOutput(ToolCallOutputItem(
+                appendRunItem(.toolCallOutput(ToolCallOutputItem(
                     agent: agent,
                     callID: callID,
                     output: output
-                )))
+                )), to: &newItems, onNewItem: onNewItem)
             } catch {
                 throw AgentError.toolInvocationFailed(name: name)
             }
@@ -339,16 +514,40 @@ public actor Runner {
             let target = try await handoff.invoke(contextWrapper, arguments)
             let output = handoffOutput(agentName: target.name)
             outputs.append(FunctionCallOutput(callID: callID, output: output))
-            newItems.append(.handoffOutput(HandoffOutputItem(
+            appendRunItem(.handoffOutput(HandoffOutputItem(
                 sourceAgent: agent,
                 targetAgent: RunItemAgent(name: target.name),
                 callID: callID,
                 output: output
-            )))
+            )), to: &newItems, onNewItem: onNewItem)
             targetAgent = target
         }
 
         return FunctionCallInvocationResult(outputs: outputs, targetAgent: targetAgent)
+    }
+
+    private func appendRunItem(
+        _ item: RunItem,
+        to newItems: inout [RunItem],
+        onNewItem: ((RunItem) -> Void)?
+    ) {
+        newItems.append(item)
+        onNewItem?(item)
+    }
+
+    private func streamEventName(for item: RunItem) -> RunItemStreamEventName {
+        switch item {
+        case .messageOutput:
+            .messageOutputCreated
+        case .toolCall:
+            .toolCalled
+        case .toolCallOutput:
+            .toolOutput
+        case .handoffCall:
+            .handoffRequested
+        case .handoffOutput:
+            .handoffOccurred
+        }
     }
 
     private func nonEmpty(_ value: String?) -> String? {
