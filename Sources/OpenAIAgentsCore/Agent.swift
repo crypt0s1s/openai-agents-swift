@@ -6,6 +6,8 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public let handoffDescription: String?
     public let handoffs: [Handoff<Context, Output>]
     public let outputSchema: OutputSchema<Output>?
+    public let inputGuardrails: [InputGuardrail<Context, Output>]
+    public let outputGuardrails: [OutputGuardrail<Context, Output>]
 
     public init(
         name: String,
@@ -14,6 +16,8 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
         outputSchema: OutputSchema<Output>
     ) {
         self.name = name
@@ -22,6 +26,8 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
+        self.inputGuardrails = inputGuardrails
+        self.outputGuardrails = outputGuardrails
         self.outputSchema = outputSchema
     }
 }
@@ -35,7 +41,9 @@ public extension Agent where Output == String {
         model: any Model,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
-        handoffs: [Handoff<Context, String>] = []
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = []
     ) {
         self.name = name
         self.instructions = instructions
@@ -43,6 +51,8 @@ public extension Agent where Output == String {
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
+        self.inputGuardrails = inputGuardrails
+        self.outputGuardrails = outputGuardrails
         self.outputSchema = nil
     }
 }

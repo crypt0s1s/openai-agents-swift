@@ -8,13 +8,21 @@ public actor Runner {
         input: String,
         context: Context,
         maxTurns: Int = 10,
-        previousResponseID: String? = nil
+        previousResponseID: String? = nil,
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = []
     ) async throws -> RunResult<Context, Output> {
         guard maxTurns >= 1 else {
             throw AgentError.maxTurnsExceeded
         }
 
         let contextWrapper = RunContext(context)
+        let inputGuardrailResults = try await runInputGuardrails(
+            agent.inputGuardrails + inputGuardrails,
+            contextWrapper: contextWrapper,
+            agent: agent,
+            input: input
+        )
         var rawResponses: [ModelResponse] = []
         var newItems: [RunItem] = []
         var nextInput = ModelInput.text(input)
@@ -65,6 +73,12 @@ public actor Runner {
                 throw AgentError.missingFinalOutput
             }
             let finalOutput = try finalOutput(from: outputText, outputSchema: currentAgent.outputSchema)
+            let outputGuardrailResults = try await runOutputGuardrails(
+                currentAgent.outputGuardrails + outputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: currentAgent,
+                output: finalOutput
+            )
             newItems.append(.messageOutput(MessageOutputItem(
                 agent: runItemAgent,
                 text: outputText,
@@ -78,11 +92,66 @@ public actor Runner {
                 newItems: newItems,
                 lastResponseID: response.responseID,
                 lastAgent: currentAgent,
-                contextWrapper: contextWrapper
+                contextWrapper: contextWrapper,
+                inputGuardrailResults: inputGuardrailResults,
+                outputGuardrailResults: outputGuardrailResults
             )
         }
 
         throw AgentError.maxTurnsExceeded
+    }
+
+    private func runInputGuardrails<Context: Sendable, Output: Sendable>(
+        _ guardrails: [InputGuardrail<Context, Output>],
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        input: String
+    ) async throws -> [InputGuardrailResult] {
+        var results: [InputGuardrailResult] = []
+        for guardrail in guardrails {
+            let metadata = GuardrailMetadata(kind: .input, name: guardrail.name)
+            let output: GuardrailFunctionOutput
+            do {
+                output = try await guardrail.execute(contextWrapper, agent, input)
+            } catch {
+                throw GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+            }
+            let result = InputGuardrailResult(guardrail: metadata, output: output)
+            results.append(result)
+            if output.tripwireTriggered {
+                throw InputGuardrailTripwireTriggered(result: result)
+            }
+        }
+        return results
+    }
+
+    private func runOutputGuardrails<Context: Sendable, Output: Sendable>(
+        _ guardrails: [OutputGuardrail<Context, Output>],
+        contextWrapper: RunContext<Context>,
+        agent: Agent<Context, Output>,
+        output: Output
+    ) async throws -> [OutputGuardrailResult<Output>] {
+        var results: [OutputGuardrailResult<Output>] = []
+        for guardrail in guardrails {
+            let metadata = GuardrailMetadata(kind: .output, name: guardrail.name)
+            let guardrailOutput: GuardrailFunctionOutput
+            do {
+                guardrailOutput = try await guardrail.execute(contextWrapper, agent, output)
+            } catch {
+                throw GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+            }
+            let result = OutputGuardrailResult(
+                guardrail: metadata,
+                agent: RunItemAgent(name: agent.name),
+                agentOutput: output,
+                output: guardrailOutput
+            )
+            results.append(result)
+            if guardrailOutput.tripwireTriggered {
+                throw OutputGuardrailTripwireTriggered(result: result)
+            }
+        }
+        return results
     }
 
     private func finalOutput<Output: Sendable>(

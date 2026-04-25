@@ -6,6 +6,8 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
     public let lastResponseID: String?
     public let lastAgent: Agent<Context, Output>
     public let contextWrapper: RunContext<Context>
+    public let inputGuardrailResults: [InputGuardrailResult]
+    public let outputGuardrailResults: [OutputGuardrailResult<Output>]
 
     init(
         input: String,
@@ -14,7 +16,9 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         newItems: [RunItem],
         lastResponseID: String?,
         lastAgent: Agent<Context, Output>,
-        contextWrapper: RunContext<Context>
+        contextWrapper: RunContext<Context>,
+        inputGuardrailResults: [InputGuardrailResult] = [],
+        outputGuardrailResults: [OutputGuardrailResult<Output>] = []
     ) {
         self.input = input
         self.finalOutput = finalOutput
@@ -23,5 +27,7 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         self.lastResponseID = lastResponseID
         self.lastAgent = lastAgent
         self.contextWrapper = contextWrapper
+        self.inputGuardrailResults = inputGuardrailResults
+        self.outputGuardrailResults = outputGuardrailResults
     }
 }
