@@ -8,6 +8,7 @@ public enum ToolUseBehavior: Sendable, Equatable {
 
 public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     internal let identity: UUID
+    internal let instructionResolver: AgentInstructions<Context, Output>
     public let name: String
     public let instructions: String?
     public let model: any Model
@@ -38,6 +39,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         outputSchema: OutputSchema<Output>
     ) {
         identity = UUID()
+        instructionResolver = AgentInstructions(staticInstructions: instructions)
         self.name = name
         self.instructions = instructions
         self.model = model
@@ -51,6 +53,65 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.outputGuardrails = outputGuardrails
         self.hooks = hooks
         self.outputSchema = outputSchema
+    }
+
+    public init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, Output>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [FunctionTool<Context>] = [],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, Output>] = [],
+        inputGuardrails: [InputGuardrail<Context, Output>] = [],
+        outputGuardrails: [OutputGuardrail<Context, Output>] = [],
+        hooks: AgentHooks<Context, Output>? = nil,
+        outputSchema: OutputSchema<Output>
+    ) {
+        identity = UUID()
+        instructionResolver = AgentInstructions(dynamicInstructions)
+        self.name = name
+        instructions = nil
+        self.model = model
+        self.modelSettings = modelSettings
+        self.resetToolChoice = resetToolChoice
+        self.toolUseBehavior = toolUseBehavior
+        self.tools = tools
+        self.handoffDescription = handoffDescription
+        self.handoffs = handoffs
+        self.inputGuardrails = inputGuardrails
+        self.outputGuardrails = outputGuardrails
+        self.hooks = hooks
+        self.outputSchema = outputSchema
+    }
+}
+
+internal struct AgentInstructions<Context: Sendable, Output: Sendable>: Sendable {
+    private let resolver: @Sendable (RunContext<Context>, Agent<Context, Output>) async throws -> String?
+
+    init(staticInstructions: String?) {
+        resolver = { _, _ in staticInstructions }
+    }
+
+    init(
+        _ resolver: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, Output>
+        ) async throws -> String?
+    ) {
+        self.resolver = resolver
+    }
+
+    func resolve(
+        context: RunContext<Context>,
+        agent: Agent<Context, Output>
+    ) async throws -> String? {
+        try await resolver(context, agent)
     }
 }
 
@@ -72,6 +133,7 @@ public extension Agent where Output == String {
         hooks: AgentHooks<Context, String>? = nil
     ) {
         identity = UUID()
+        instructionResolver = AgentInstructions(staticInstructions: instructions)
         self.name = name
         self.instructions = instructions
         self.model = model
@@ -85,5 +147,39 @@ public extension Agent where Output == String {
         self.outputGuardrails = outputGuardrails
         self.hooks = hooks
         self.outputSchema = nil
+    }
+
+    init(
+        name: String,
+        dynamicInstructions: @escaping @Sendable (
+            RunContext<Context>,
+            Agent<Context, String>
+        ) async throws -> String?,
+        model: any Model,
+        modelSettings: ModelSettings? = nil,
+        resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
+        tools: [FunctionTool<Context>] = [],
+        handoffDescription: String? = nil,
+        handoffs: [Handoff<Context, String>] = [],
+        inputGuardrails: [InputGuardrail<Context, String>] = [],
+        outputGuardrails: [OutputGuardrail<Context, String>] = [],
+        hooks: AgentHooks<Context, String>? = nil
+    ) {
+        identity = UUID()
+        instructionResolver = AgentInstructions(dynamicInstructions)
+        self.name = name
+        instructions = nil
+        self.model = model
+        self.modelSettings = modelSettings
+        self.resetToolChoice = resetToolChoice
+        self.toolUseBehavior = toolUseBehavior
+        self.tools = tools
+        self.handoffDescription = handoffDescription
+        self.handoffs = handoffs
+        self.inputGuardrails = inputGuardrails
+        self.outputGuardrails = outputGuardrails
+        self.hooks = hooks
+        outputSchema = nil
     }
 }

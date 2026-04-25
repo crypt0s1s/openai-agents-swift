@@ -39,6 +39,156 @@ struct RunnerTests {
     }
 
     @Test
+    func staticInstructionsRemainReadableAndReachModelRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let agent = TextAgent<Void>(name: "test", instructions: "Static instructions.", model: model)
+
+        #expect(agent.instructions == "Static instructions.")
+
+        _ = try await Runner().run(agent, input: "Hi", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.systemInstructions == "Static instructions.")
+    }
+
+    @Test
+    func dynamicInstructionsReceiveCurrentContextAndAgent() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let recorder = InstructionRecorder()
+        let agent = TextAgent<String>(
+            name: "dynamic",
+            dynamicInstructions: { context, agent in
+                await recorder.append("\(context.context):\(agent.name)")
+                return "Context \(context.context) for \(agent.name)"
+            },
+            model: model
+        )
+
+        _ = try await Runner().run(agent, input: "Hi", context: "ctx")
+
+        #expect(await recorder.values == ["ctx:dynamic"])
+        let requests = await model.requests
+        #expect(requests.first?.systemInstructions == "Context ctx for dynamic")
+    }
+
+    @Test
+    func dynamicInstructionsResolveOncePerModelTurnAfterToolOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let recorder = InstructionRecorder()
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicInstructions: { _, agent in
+                let count = await recorder.count + 1
+                let instruction = "\(agent.name) turn \(count)"
+                await recorder.append(instruction)
+                return instruction
+            },
+            model: model,
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: ())
+
+        #expect(await recorder.values == ["test turn 1", "test turn 2"])
+        let requests = await model.requests
+        #expect(requests.map(\.systemInstructions) == ["test turn 1", "test turn 2"])
+    }
+
+    @Test
+    func handoffTargetTurnResolvesTargetDynamicInstructions() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "transfer_to_target", arguments: "{}")]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let recorder = InstructionRecorder()
+        let target = TextAgent<Void>(
+            name: "Target",
+            dynamicInstructions: { _, agent in
+                await recorder.append(agent.name)
+                return "Target dynamic instructions."
+            },
+            model: targetModel
+        )
+        let source = TextAgent<Void>(
+            name: "Source",
+            dynamicInstructions: { _, agent in
+                await recorder.append(agent.name)
+                return "Source dynamic instructions."
+            },
+            model: sourceModel,
+            handoffs: [Handoff(agent: target)]
+        )
+
+        _ = try await Runner().run(source, input: "Transfer", context: ())
+
+        #expect(await recorder.values == ["Source", "Target"])
+        let sourceRequests = await sourceModel.requests
+        let targetRequests = await targetModel.requests
+        #expect(sourceRequests.first?.systemInstructions == "Source dynamic instructions.")
+        #expect(targetRequests.first?.systemInstructions == "Target dynamic instructions.")
+    }
+
+    @Test
+    func throwingDynamicInstructionsPreventLLMStartAndModelInvocation() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "unused"),
+        ])
+        let recorder = InstructionRecorder()
+        let hooks = RunHooks<Void, String>(
+            onLLMStart: { _, _, _ in await recorder.append("llmStart") }
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicInstructions: { _, _ in throw DynamicInstructionError() },
+            model: model
+        )
+
+        await #expect(throws: DynamicInstructionError.self) {
+            _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
+        }
+
+        #expect(await model.responseCount == 0)
+        #expect(await recorder.values.isEmpty)
+    }
+
+    @Test
+    func llmStartHookSeesResolvedDynamicInstructions() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "Hello"),
+        ])
+        let recorder = InstructionRecorder()
+        let hooks = RunHooks<Void, String>(
+            onLLMStart: { _, _, request in
+                await recorder.append(request.systemInstructions ?? "nil")
+            }
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            dynamicInstructions: { _, _ in "Resolved instructions." },
+            model: model
+        )
+
+        _ = try await Runner().run(agent, input: "Hi", context: (), hooks: hooks)
+
+        #expect(await recorder.values == ["Resolved instructions."])
+    }
+
+    @Test
     func runAggregatesSingleResponseUsage() async throws {
         let usage = Usage(requests: 1, inputTokens: 3, outputTokens: 4, totalTokens: 7)
         let expectedUsage = Usage(
@@ -1828,7 +1978,21 @@ private actor UsageRecorder {
     }
 }
 
+private actor InstructionRecorder {
+    private(set) var values: [String] = []
+
+    var count: Int {
+        values.count
+    }
+
+    func append(_ value: String) {
+        values.append(value)
+    }
+}
+
 private struct TestToolError: Error {}
+
+private struct DynamicInstructionError: Error {}
 
 private actor AgentBox<Context: Sendable, Output: Sendable> {
     private var storedAgent: Agent<Context, Output>?

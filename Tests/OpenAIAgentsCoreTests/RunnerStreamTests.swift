@@ -55,6 +55,39 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunResolvesDynamicInstructionsForModelRequestAndLLMStart() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let recorder = StreamInstructionRecorder()
+        let hooks = RunHooks<String, String>(
+            onLLMStart: { _, _, request in
+                await recorder.append("hook:\(request.systemInstructions ?? "nil")")
+            }
+        )
+        let agent = TextAgent<String>(
+            name: "streamed",
+            dynamicInstructions: { context, agent in
+                let instructions = "Stream \(context.context) for \(agent.name)"
+                await recorder.append("resolver:\(instructions)")
+                return instructions
+            },
+            model: model
+        )
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: "ctx", hooks: hooks)
+
+        _ = try await collect(stream)
+
+        #expect(await recorder.values == [
+            "resolver:Stream ctx for streamed",
+            "hook:Stream ctx for streamed",
+        ])
+        let requests = await model.requests
+        #expect(requests.first?.systemInstructions == "Stream ctx for streamed")
+    }
+
+    @Test
     func streamedRunAggregatesCompletedResponseUsageOnly() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
@@ -648,3 +681,11 @@ private actor AgentBox<Context: Sendable, Output: Sendable> {
 }
 
 private struct MissingAgentError: Error {}
+
+private actor StreamInstructionRecorder {
+    private(set) var values: [String] = []
+
+    func append(_ value: String) {
+        values.append(value)
+    }
+}

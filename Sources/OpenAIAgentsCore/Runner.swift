@@ -333,8 +333,12 @@ public actor Runner {
                 overriding: modelSettings,
                 agentsWithResettableToolUse: agentsWithResettableToolUse
             )
+            let systemInstructions = try await currentAgent.instructionResolver.resolve(
+                context: contextWrapper,
+                agent: currentAgent
+            )
             let request = ModelRequest(
-                systemInstructions: currentAgent.instructions,
+                systemInstructions: systemInstructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
@@ -670,8 +674,12 @@ public actor Runner {
                 overriding: modelSettings,
                 agentsWithResettableToolUse: agentsWithResettableToolUse
             )
+            let systemInstructions = try await currentAgent.instructionResolver.resolve(
+                context: contextWrapper,
+                agent: currentAgent
+            )
             let request = ModelRequest(
-                systemInstructions: currentAgent.instructions,
+                systemInstructions: systemInstructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
