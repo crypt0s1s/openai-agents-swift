@@ -113,6 +113,7 @@ public enum ModelTool: Sendable, Equatable {
     case webSearch(WebSearchTool)
     case codeInterpreter(CodeInterpreterTool)
     case imageGeneration(ImageGenerationTool)
+    case mcp(MCPTool)
 }
 
 public struct HostedToolCall: Sendable, Equatable {
@@ -120,12 +121,20 @@ public struct HostedToolCall: Sendable, Equatable {
     public let type: String?
     public let status: String?
     public let result: String?
+    public let output: String?
 
-    public init(id: String? = nil, type: String? = nil, status: String? = nil, result: String? = nil) {
+    public init(
+        id: String? = nil,
+        type: String? = nil,
+        status: String? = nil,
+        result: String? = nil,
+        output: String? = nil
+    ) {
         self.id = id
         self.type = type
         self.status = status
         self.result = result
+        self.output = output
     }
 }
 

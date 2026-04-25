@@ -806,6 +806,94 @@ struct OpenAIResponsesModelTests {
         ))
     }
 
+    @Test
+    func requestEncodesMCPToolThroughAgentsLayer() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "OK"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [
+                .mcp(MCPTool(
+                    serverLabel: "deepwiki",
+                    endpoint: .serverURL("https://mcp.example.com"),
+                    authorization: "Bearer token",
+                    headers: ["X-Workspace": "openai-agents"],
+                    allowedTools: .names(["search"]),
+                    requireApproval: .filter(always: ["write"], never: ["read"]),
+                    serverDescription: "Repository docs"
+                )),
+            ]
+        ))
+
+        let request = try #require(transport.requests.first)
+        let object = try requestObject(from: request)
+        let tools = try #require(object["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "mcp")
+        #expect(tool["server_label"] as? String == "deepwiki")
+        #expect(tool["server_url"] as? String == "https://mcp.example.com")
+        #expect(tool["connector_id"] == nil)
+        #expect(tool["authorization"] as? String == "Bearer token")
+        #expect(tool["headers"] as? [String: String] == ["X-Workspace": "openai-agents"])
+        #expect(tool["server_description"] as? String == "Repository docs")
+        let allowedTools = try #require(tool["allowed_tools"] as? [String: Any])
+        #expect(allowedTools["tool_names"] as? [String] == ["search"])
+        let requireApproval = try #require(tool["require_approval"] as? [String: Any])
+        let always = try #require(requireApproval["always"] as? [String: Any])
+        let never = try #require(requireApproval["never"] as? [String: Any])
+        #expect(always["tool_names"] as? [String] == ["write"])
+        #expect(never["tool_names"] as? [String] == ["read"])
+        #expect(object["include"] == nil)
+    }
+
+    @Test
+    func responseOutputMCPCallMapsToHostedToolCalls() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_mcp",
+              "output": [
+                {
+                  "id": "mcp_123",
+                  "type": "mcp_call",
+                  "status": "completed",
+                  "output": "metadata"
+                },
+                {
+                  "type": "message",
+                  "content": [
+                    { "type": "output_text", "text": "Done" }
+                  ]
+                }
+              ]
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        #expect(response == ModelResponse(
+            responseID: "resp_mcp",
+            outputText: "Done",
+            hostedToolCalls: [
+                HostedToolCall(
+                    id: "mcp_123",
+                    type: "mcp_call",
+                    status: "completed",
+                    output: "metadata"
+                ),
+            ]
+        ))
+    }
+
     private func successResponse(id: String = "resp_123", outputText: String) -> OpenAIHTTPResponse {
         OpenAIHTTPResponse(
             statusCode: 200,

@@ -242,6 +242,49 @@ struct AgentToolTests {
         #expect(requests.first?.tools.isEmpty == true)
     }
 
+    @Test
+    func mcpAgentToolIsSentAsModelTool() async throws {
+        let mcpTool = MCPTool(serverLabel: "deepwiki", endpoint: .serverURL("https://mcp.example.com"))
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "done"),
+        ])
+        let agent = TextAgent<Void>(
+            name: "Parent",
+            model: model,
+            tools: [.mcp(mcpTool)]
+        )
+
+        _ = try await Runner().run(agent, input: "hello", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.mcp(mcpTool)])
+    }
+
+    @Test
+    func mcpAgentToolRemainsWhenDisabledFunctionToolIsFiltered() async throws {
+        let mcpTool = MCPTool(serverLabel: "deepwiki", endpoint: .connectorID("conn_123"))
+        let model = FakeModel(responses: [
+            ModelResponse(outputText: "done"),
+        ])
+        let child = TextAgent<Void>(name: "Child", model: FakeModel())
+        let parent = TextAgent<Void>(
+            name: "Parent",
+            model: model,
+            tools: [
+                .function(try child.asTool(
+                    description: "Disabled child.",
+                    isEnabled: { _ in false }
+                )),
+                .mcp(mcpTool),
+            ]
+        )
+
+        _ = try await Runner().run(parent, input: "hello", context: ())
+
+        let requests = await model.requests
+        #expect(requests.first?.tools == [.mcp(mcpTool)])
+    }
+
     @Test(arguments: [
         "not-json",
         "{}",

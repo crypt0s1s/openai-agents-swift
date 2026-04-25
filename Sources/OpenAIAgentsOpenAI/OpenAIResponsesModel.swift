@@ -186,6 +186,55 @@ public struct OpenAIResponsesModel: Model {
                 moderation: tool.moderation.map { OpenAIResponseImageGenerationModeration(rawValue: $0.rawValue) },
                 outputCompression: tool.outputCompression
             ))
+        case let .mcp(tool):
+            .mcp(OpenAIResponseMCPTool(
+                serverLabel: tool.serverLabel,
+                endpoint: openAIMCPToolEndpoint(from: tool.endpoint),
+                authorization: tool.authorization,
+                headers: tool.headers,
+                allowedTools: openAIMCPAllowedTools(from: tool.allowedTools),
+                requireApproval: openAIMCPRequireApproval(from: tool.requireApproval),
+                serverDescription: tool.serverDescription
+            ))
+        }
+    }
+
+    private func openAIMCPToolEndpoint(
+        from endpoint: MCPToolEndpoint?
+    ) -> OpenAIResponseMCPToolEndpoint? {
+        switch endpoint {
+        case nil:
+            nil
+        case let .serverURL(url):
+            .serverURL(url)
+        case let .connectorID(id):
+            .connectorID(id)
+        }
+    }
+
+    private func openAIMCPAllowedTools(
+        from allowedTools: MCPAllowedTools?
+    ) -> OpenAIResponseMCPAllowedTools? {
+        switch allowedTools {
+        case nil:
+            nil
+        case let .names(names):
+            .names(names)
+        }
+    }
+
+    private func openAIMCPRequireApproval(
+        from requireApproval: MCPRequireApproval?
+    ) -> OpenAIResponseMCPRequireApproval? {
+        switch requireApproval {
+        case nil:
+            nil
+        case .never:
+            .never
+        case .always:
+            .always
+        case let .filter(always, never):
+            .filter(always: always, never: never)
         }
     }
 
@@ -279,15 +328,27 @@ public struct OpenAIResponsesModel: Model {
 
     private func hostedToolCalls(from response: OpenAIResponse) -> [HostedToolCall] {
         response.output?
-            .filter { $0.type == "image_generation_call" }
+            .filter { item in
+                item.type.map(hostedToolCallTypes.contains) ?? false
+            }
             .map { item in
                 HostedToolCall(
                     id: item.id,
                     type: item.type,
                     status: item.status,
-                    result: item.result
+                    result: item.result,
+                    output: item.output
                 )
             } ?? []
+    }
+
+    private var hostedToolCallTypes: Set<String> {
+        [
+            "image_generation_call",
+            "mcp_call",
+            "mcp_list_tools",
+            "mcp_approval_request",
+        ]
     }
 
     private func modelResponse(from response: OpenAIResponse) -> ModelResponse {

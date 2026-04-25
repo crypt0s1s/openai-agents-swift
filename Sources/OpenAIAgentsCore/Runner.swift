@@ -386,6 +386,7 @@ public actor Runner {
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
             let hostedImageGenerationTools = imageGenerationTools(from: currentAgent.tools)
+            let hostedMCPTools = mcpTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -437,6 +438,7 @@ public actor Runner {
                     + hostedWebSearchTools.map(modelTool)
                     + hostedCodeInterpreterTools.map(modelTool)
                     + hostedImageGenerationTools.map(modelTool)
+                    + hostedMCPTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -762,6 +764,7 @@ public actor Runner {
             let hostedWebSearchTools = webSearchTools(from: currentAgent.tools)
             let hostedCodeInterpreterTools = codeInterpreterTools(from: currentAgent.tools)
             let hostedImageGenerationTools = imageGenerationTools(from: currentAgent.tools)
+            let hostedMCPTools = mcpTools(from: currentAgent.tools)
             let enabledTools = await enabledTools(from: functionTools, contextWrapper: contextWrapper)
             let enabledHandoffs = await enabledHandoffs(
                 from: currentAgent.handoffs,
@@ -813,6 +816,7 @@ public actor Runner {
                     + hostedWebSearchTools.map(modelTool)
                     + hostedCodeInterpreterTools.map(modelTool)
                     + hostedImageGenerationTools.map(modelTool)
+                    + hostedMCPTools.map(modelTool)
                     + enabledHandoffs.map(modelTool),
                 include: modelRequestInclude(
                     from: hostedFileSearchTools,
@@ -1221,6 +1225,15 @@ public actor Runner {
         }
     }
 
+    private func mcpTools<Context: Sendable>(from tools: [AgentTool<Context>]) -> [MCPTool] {
+        tools.compactMap { tool in
+            guard case let .mcp(mcpTool) = tool else {
+                return nil
+            }
+            return mcpTool
+        }
+    }
+
     private func modelRequestInclude(
         from fileSearchTools: [FileSearchTool],
         webSearchTools: [WebSearchTool]
@@ -1276,6 +1289,10 @@ public actor Runner {
 
     private func modelTool(_ tool: ImageGenerationTool) -> ModelTool {
         .imageGeneration(tool)
+    }
+
+    private func modelTool(_ tool: MCPTool) -> ModelTool {
+        .mcp(tool)
     }
 
     private func enabledHandoffs<Context: Sendable, Output: Sendable>(

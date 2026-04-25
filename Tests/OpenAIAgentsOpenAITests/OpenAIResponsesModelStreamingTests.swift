@@ -75,6 +75,32 @@ struct OpenAIResponsesModelStreamingTests {
     }
 
     @Test
+    func streamResponseCompletedMCPCallMapsToHostedToolCalls() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            streamChunk(#"{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"mcp_123","type":"mcp_call","status":"completed","output":"metadata"}]}}"#),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let events = try await collect(model.streamResponse(ModelRequest(input: "Hi")))
+
+        #expect(completedResponses(in: events) == [
+            ModelResponse(
+                responseID: "resp_1",
+                hostedToolCalls: [
+                    HostedToolCall(
+                        id: "mcp_123",
+                        type: "mcp_call",
+                        status: "completed",
+                        output: "metadata"
+                    ),
+                ]
+            ),
+        ])
+    }
+
+    @Test
     func streamResponseAccumulatesFunctionCallArguments() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueStream(chunks: [

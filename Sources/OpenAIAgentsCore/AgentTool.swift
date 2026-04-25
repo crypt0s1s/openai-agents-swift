@@ -4,6 +4,50 @@ public enum AgentTool<Context: Sendable>: Sendable {
     case webSearch(WebSearchTool)
     case codeInterpreter(CodeInterpreterTool)
     case imageGeneration(ImageGenerationTool)
+    case mcp(MCPTool)
+}
+
+public enum MCPToolEndpoint: Sendable, Equatable {
+    case serverURL(String)
+    case connectorID(String)
+}
+
+public struct MCPTool: Sendable, Equatable {
+    public let serverLabel: String
+    public let endpoint: MCPToolEndpoint?
+    public let authorization: String?
+    public let headers: [String: String]?
+    public let allowedTools: MCPAllowedTools?
+    public let requireApproval: MCPRequireApproval?
+    public let serverDescription: String?
+
+    public init(
+        serverLabel: String,
+        endpoint: MCPToolEndpoint? = nil,
+        authorization: String? = nil,
+        headers: [String: String]? = nil,
+        allowedTools: MCPAllowedTools? = nil,
+        requireApproval: MCPRequireApproval? = .never,
+        serverDescription: String? = nil
+    ) {
+        self.serverLabel = serverLabel
+        self.endpoint = endpoint
+        self.authorization = authorization
+        self.headers = headers
+        self.allowedTools = allowedTools
+        self.requireApproval = requireApproval
+        self.serverDescription = serverDescription
+    }
+}
+
+public enum MCPAllowedTools: Sendable, Equatable {
+    case names([String])
+}
+
+public enum MCPRequireApproval: Sendable, Equatable {
+    case never
+    case always
+    case filter(always: [String] = [], never: [String] = [])
 }
 
 public struct FileSearchTool: Sendable, Equatable {
