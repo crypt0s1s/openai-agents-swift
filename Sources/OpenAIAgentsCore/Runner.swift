@@ -368,10 +368,6 @@ public actor Runner {
             taskUsage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
-                guard turn < maxTurns - 1 else {
-                    throw AgentError.maxTurnsExceeded
-                }
-
                 let result = try await invokeFunctionCalls(
                     response.functionCalls,
                     enabledTools: enabledTools,
@@ -396,6 +392,50 @@ public actor Runner {
                     }
                     agentSpan = nil
                     currentAgent = targetAgent
+                }
+                if
+                    result.targetAgent == nil,
+                    let outputText = finalToolOutput(
+                        behavior: currentAgent.toolUseBehavior,
+                        executedToolOutputs: result.executedToolOutputs
+                    )
+                {
+                    let finalOutput = try finalOutput(from: outputText, outputSchema: currentAgent.outputSchema)
+                    let outputGuardrailResults = try await runOutputGuardrails(
+                        currentAgent.outputGuardrails + outputGuardrails,
+                        contextWrapper: contextWrapper,
+                        agent: currentAgent,
+                        output: finalOutput,
+                        trace: trace,
+                        parentID: turnSpan?.id
+                    )
+                    try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
+                    let result = RunResult(
+                        input: compatibilityInput,
+                        modelInput: preparedModelInput,
+                        finalOutput: finalOutput,
+                        rawResponses: rawResponses,
+                        newItems: newItems,
+                        lastResponseID: response.responseID,
+                        lastAgent: currentAgent,
+                        contextWrapper: contextWrapper,
+                        inputGuardrailResults: inputGuardrailResults,
+                        outputGuardrailResults: outputGuardrailResults,
+                        toolInputGuardrailResults: toolInputGuardrailResults,
+                        toolOutputGuardrailResults: toolOutputGuardrailResults
+                    )
+                    try await session?.addItems(currentInputItemsForSession + result.output)
+                    turnSpan?.data.usage = turnUsage
+                    if let openTurnSpan = turnSpan {
+                        _ = await endSpan(openTurnSpan)
+                    }
+                    if let openAgentSpan = agentSpan {
+                        agentSpan = await endSpan(openAgentSpan)
+                    }
+                    return result
+                }
+                guard turn < maxTurns - 1 else {
+                    throw AgentError.maxTurnsExceeded
                 }
                 (nextInput, nextPreviousResponseID) = nextTurnInput(
                     originalInputItems: normalizedPreparedInputItems,
@@ -669,10 +709,6 @@ public actor Runner {
             taskUsage.add(response.usage)
 
             if !response.functionCalls.isEmpty {
-                guard turn < maxTurns - 1 else {
-                    throw AgentError.maxTurnsExceeded
-                }
-
                 let result = try await invokeFunctionCalls(
                     response.functionCalls,
                     enabledTools: enabledTools,
@@ -704,6 +740,49 @@ public actor Runner {
                     currentAgent = targetAgent
                     await state.setCurrentAgent(targetAgent)
                     continuation.yield(.agentUpdatedStreamEvent(targetAgent))
+                }
+                if
+                    result.targetAgent == nil,
+                    let outputText = finalToolOutput(
+                        behavior: currentAgent.toolUseBehavior,
+                        executedToolOutputs: result.executedToolOutputs
+                    )
+                {
+                    let finalOutput = try finalOutput(from: outputText, outputSchema: currentAgent.outputSchema)
+                    let outputGuardrailResults = try await runOutputGuardrails(
+                        currentAgent.outputGuardrails + outputGuardrails,
+                        contextWrapper: contextWrapper,
+                        agent: currentAgent,
+                        output: finalOutput,
+                        trace: trace,
+                        parentID: turnSpan?.id
+                    )
+                    try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
+                    let result = RunResult(
+                        input: compatibilityInput,
+                        modelInput: preparedModelInput,
+                        finalOutput: finalOutput,
+                        rawResponses: rawResponses,
+                        newItems: newItems,
+                        lastResponseID: response.responseID,
+                        lastAgent: currentAgent,
+                        contextWrapper: contextWrapper,
+                        inputGuardrailResults: inputGuardrailResults,
+                        outputGuardrailResults: outputGuardrailResults,
+                        toolInputGuardrailResults: toolInputGuardrailResults,
+                        toolOutputGuardrailResults: toolOutputGuardrailResults
+                    )
+                    turnSpan?.data.usage = turnUsage
+                    if let openTurnSpan = turnSpan {
+                        _ = await endSpan(openTurnSpan)
+                    }
+                    if let openAgentSpan = agentSpan {
+                        agentSpan = await endSpan(openAgentSpan)
+                    }
+                    return result
+                }
+                guard turn < maxTurns - 1 else {
+                    throw AgentError.maxTurnsExceeded
                 }
                 (nextInput, nextPreviousResponseID) = nextTurnInput(
                     originalInputItems: normalizedPreparedInputItems,
@@ -915,6 +994,20 @@ public actor Runner {
         }
     }
 
+    private func finalToolOutput(
+        behavior: ToolUseBehavior,
+        executedToolOutputs: [ExecutedToolOutput]
+    ) -> String? {
+        switch behavior {
+        case .runLLMAgain:
+            nil
+        case .stopOnFirstTool:
+            executedToolOutputs.first?.output
+        case let .stopAtToolNames(names):
+            executedToolOutputs.first { names.contains($0.toolName) }?.output
+        }
+    }
+
     private func enabledTools<Context: Sendable>(
         from tools: [FunctionTool<Context>],
         contextWrapper: RunContext<Context>
@@ -980,8 +1073,15 @@ public actor Runner {
 
     private struct FunctionCallInvocationResult<Context: Sendable, Output: Sendable>: Sendable {
         let outputs: [FunctionCallOutput]
+        let executedToolOutputs: [ExecutedToolOutput]
         let targetAgent: Agent<Context, Output>?
         let usedResettableTool: Bool
+    }
+
+    private struct ExecutedToolOutput: Sendable, Equatable {
+        let callID: String
+        let toolName: String
+        let output: String
     }
 
     private enum ValidatedFunctionCall<Context: Sendable, Output: Sendable>: Sendable {
@@ -1069,6 +1169,7 @@ public actor Runner {
         }
 
         var outputs: [FunctionCallOutput] = []
+        var executedToolOutputs: [ExecutedToolOutput] = []
         for call in validatedCalls {
             guard case let .tool(callID, name, arguments, tool) = call else {
                 continue
@@ -1088,6 +1189,11 @@ public actor Runner {
                 allResults: &toolInputGuardrailResults
             ) {
                 outputs.append(FunctionCallOutput(callID: callID, output: rejectedOutput))
+                executedToolOutputs.append(ExecutedToolOutput(
+                    callID: callID,
+                    toolName: name,
+                    output: rejectedOutput
+                ))
                 appendRunItem(.toolCallOutput(ToolCallOutputItem(
                     agent: agent,
                     callID: callID,
@@ -1146,6 +1252,11 @@ public actor Runner {
                 throw error
             }
             outputs.append(FunctionCallOutput(callID: callID, output: output))
+            executedToolOutputs.append(ExecutedToolOutput(
+                callID: callID,
+                toolName: name,
+                output: output
+            ))
             appendRunItem(.toolCallOutput(ToolCallOutputItem(
                 agent: agent,
                 callID: callID,
@@ -1200,6 +1311,7 @@ public actor Runner {
 
         return FunctionCallInvocationResult(
             outputs: outputs,
+            executedToolOutputs: executedToolOutputs,
             targetAgent: targetAgent,
             usedResettableTool: !validatedCalls.isEmpty
         )

@@ -737,7 +737,235 @@ struct RunnerTests {
         }
         let requests = await model.requests
         #expect(requests.count == 1)
-        #expect(await recorder.values.isEmpty)
+        #expect(await recorder.values == ["invoked"])
+    }
+
+    @Test
+    func stopOnFirstToolWithOneMaxTurnReturnsToolOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")],
+                usage: Usage(requests: 1, inputTokens: 2, outputTokens: 3, totalTokens: 5)
+            ),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        let result = try await Runner().run(agent, input: "Weather?", context: (), maxTurns: 1)
+
+        #expect(result.finalOutput == "sunny")
+        #expect(result.lastResponseID == "resp_1")
+        #expect(result.usage.requests == 1)
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                name: "get_weather",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(agent: RunItemAgent(name: "test"), callID: "call_1", output: "sunny")),
+        ])
+        #expect(result.toInputList() == [
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+        ])
+        #expect(await model.requests.count == 1)
+    }
+
+    @Test
+    func stopOnFirstToolExecutesAllToolCallsAndFinalizesFirstOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [
+                    FunctionCall(callID: "call_1", name: "first", arguments: "{}"),
+                    FunctionCall(callID: "call_2", name: "second", arguments: "{}"),
+                ]
+            ),
+        ])
+        let recorder = ToolRecorder()
+        let first = FunctionTool<Void>(name: "first", parameters: objectSchema) { _, _ in
+            await recorder.append("first")
+            return "one"
+        }
+        let second = FunctionTool<Void>(name: "second", parameters: objectSchema) { _, _ in
+            await recorder.append("second")
+            return "two"
+        }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [first, second]
+        )
+
+        let result = try await Runner().run(agent, input: "Use tools", context: ())
+
+        #expect(result.finalOutput == "one")
+        #expect(await recorder.values == ["first", "second"])
+        #expect(result.newItems.count == 4)
+        #expect(result.newItems.contains(.toolCallOutput(ToolCallOutputItem(
+            agent: RunItemAgent(name: "test"),
+            callID: "call_2",
+            output: "two"
+        ))))
+    }
+
+    @Test
+    func stopAtToolNamesFinalizesFirstMatchingExecutedTool() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [
+                    FunctionCall(callID: "call_1", name: "first", arguments: "{}"),
+                    FunctionCall(callID: "call_2", name: "target", arguments: "{}"),
+                ]
+            ),
+        ])
+        let first = FunctionTool<Void>(name: "first", parameters: objectSchema) { _, _ in "ignored" }
+        let target = FunctionTool<Void>(name: "target", parameters: objectSchema) { _, _ in "matched" }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopAtToolNames(["target"]),
+            tools: [first, target]
+        )
+
+        let result = try await Runner().run(agent, input: "Use tools", context: ())
+
+        #expect(result.finalOutput == "matched")
+        #expect(await model.requests.count == 1)
+    }
+
+    @Test
+    func stopAtToolNamesUnmatchedContinuesToSecondModelRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "other", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let other = FunctionTool<Void>(name: "other", parameters: objectSchema) { _, _ in "ignored" }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopAtToolNames(["target"]),
+            tools: [other]
+        )
+
+        let result = try await Runner().run(agent, input: "Use tool", context: ())
+
+        #expect(result.finalOutput == "Done")
+        #expect(result.lastResponseID == "resp_2")
+        #expect(await model.requests.count == 2)
+    }
+
+    @Test
+    func structuredOutputParsesToolFinalOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "answer", arguments: "{}")]
+            ),
+        ])
+        let tool = FunctionTool<Void>(name: "answer", parameters: objectSchema) { _, _ in
+            #"{"answer":"from tool"}"#
+        }
+        let agent = Agent<Void, Answer>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [tool],
+            outputSchema: answerOutputSchema
+        )
+
+        let result = try await Runner().run(agent, input: "Answer?", context: ())
+
+        #expect(result.finalOutput == Answer(answer: "from tool"))
+    }
+
+    @Test
+    func outputGuardrailRunsOnToolFinalOutput() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+        ])
+        let guardrail = OutputGuardrail<Void, String>(name: "block") { _, _, output in
+            #expect(output == "blocked")
+            return GuardrailFunctionOutput(tripwireTriggered: true)
+        }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [weatherTool(output: "blocked")],
+            outputGuardrails: [guardrail]
+        )
+
+        await #expect(throws: OutputGuardrailTripwireTriggered<String>.self) {
+            _ = try await Runner().run(agent, input: "Weather?", context: ())
+        }
+    }
+
+    @Test
+    func toolGuardrailsAndLifecycleHooksRunBeforeToolFinalization() async throws {
+        let events = ToolRecorder()
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "lookup", arguments: "{}")]
+            ),
+        ])
+        let inputGuardrail = ToolInputGuardrail<Void>(name: "input") { _ in
+            await events.append("input guardrail")
+            return .allow()
+        }
+        let outputGuardrail = ToolOutputGuardrail<Void>(name: "output") { _ in
+            await events.append("output guardrail")
+            return .allow()
+        }
+        let tool = FunctionTool<Void>(
+            name: "lookup",
+            parameters: objectSchema,
+            inputGuardrails: [inputGuardrail],
+            outputGuardrails: [outputGuardrail]
+        ) { _, _ in
+            await events.append("invoke")
+            return "tool result"
+        }
+        let hooks = RunHooks<Void, String>(
+            onAgentEnd: { _, _, output in await events.append("agent end \(output)") },
+            onToolStart: { _, _, _, _ in await events.append("tool start") },
+            onToolEnd: { _, _, _, _, _ in await events.append("tool end") }
+        )
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [tool]
+        )
+
+        let result = try await Runner().run(agent, input: "Lookup", context: (), hooks: hooks)
+
+        #expect(result.finalOutput == "tool result")
+        #expect(await events.values == [
+            "input guardrail",
+            "tool start",
+            "invoke",
+            "output guardrail",
+            "tool end",
+            "agent end tool result",
+        ])
     }
 
     @Test
@@ -950,6 +1178,37 @@ struct RunnerTests {
             ),
         ])
         #expect(targetRequests[0].outputFormat == answerOutputFormat)
+    }
+
+    @Test
+    func mixedToolAndAcceptedHandoffSkipsToolFinalizationForThatTurn() async throws {
+        let sourceModel = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [
+                    FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+                    FunctionCall(callID: "call_2", name: "transfer_to_target", arguments: "{}"),
+                ]
+            ),
+        ])
+        let targetModel = FakeModel(responses: [
+            ModelResponse(responseID: "resp_2", outputText: "Target answer"),
+        ])
+        let target = TextAgent<Void>(name: "Target", model: targetModel)
+        let source = TextAgent<Void>(
+            name: "Source",
+            model: sourceModel,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [weatherTool(output: "tool answer")],
+            handoffs: [Handoff(agent: target)]
+        )
+
+        let result = try await Runner().run(source, input: "Transfer", context: ())
+
+        #expect(result.finalOutput == "Target answer")
+        #expect(result.lastAgent.name == "Target")
+        #expect(await sourceModel.requests.count == 1)
+        #expect(await targetModel.requests.count == 1)
     }
 
     @Test
@@ -1209,7 +1468,7 @@ struct RunnerTests {
     }
 
     @Test
-    func maxTurnsWithPendingHandoffThrowsBeforeInvokingHandoff() async throws {
+    func maxTurnsWithPendingHandoffThrowsAfterInvokingHandoff() async throws {
         let model = FakeModel(responses: [
             ModelResponse(
                 responseID: "resp_1",
@@ -1232,7 +1491,7 @@ struct RunnerTests {
         await #expect(throws: AgentError.maxTurnsExceeded) {
             _ = try await runner.run(source, input: "Transfer", context: (), maxTurns: 1)
         }
-        #expect(await recorder.values.isEmpty)
+        #expect(await recorder.values == ["invoked"])
     }
 
     @Test
@@ -1419,6 +1678,31 @@ struct RunnerTests {
             .message(role: "user", content: "Hello"),
         ])
         #expect(await model.requests.isEmpty)
+    }
+
+    @Test
+    func sessionPersistsToolFinalHistoryWithoutAssistantMessage() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+        ])
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [weatherTool(output: "sunny")]
+        )
+
+        _ = try await Runner().run(agent, input: "Weather?", context: (), session: session)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
+        ])
     }
 
     @Test

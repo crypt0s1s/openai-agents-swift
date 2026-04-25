@@ -179,6 +179,54 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedStopOnFirstToolEmitsToolEventsAndFinalResultOnly() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .textDelta("thinking"),
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")],
+                usage: Usage(requests: 1, inputTokens: 2, outputTokens: 3, totalTokens: 5)
+            )),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [tool]
+        )
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), maxTurns: 1)
+
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.toolCalled, .toolOutput])
+        #expect(events.contains { event in
+            guard case .rawModelStreamEvent(.textDelta("thinking")) = event else {
+                return false
+            }
+            return true
+        })
+        let result = try #require(await stream.finalResult)
+        #expect(result.finalOutput == "sunny")
+        #expect(result.lastResponseID == "resp_1")
+        #expect(result.usage.requests == 1)
+        #expect(result.newItems == [
+            .toolCall(ToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                callID: "call_1",
+                name: "get_weather",
+                arguments: "{}",
+                responseID: "resp_1"
+            )),
+            .toolCallOutput(ToolCallOutputItem(agent: RunItemAgent(name: "test"), callID: "call_1", output: "sunny")),
+        ])
+        #expect(await model.streamResponseCount == 1)
+    }
+
+    @Test
     func streamedToolLoopAggregatesCompletedResponsesOnceEach() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
@@ -420,6 +468,36 @@ struct RunnerStreamTests {
         #expect(try await session.getItems(limit: nil) == [
             .message(role: "user", content: "Hi"),
             .message(role: "assistant", content: "Hello"),
+        ])
+    }
+
+    @Test
+    func streamedStopOnFirstToolPersistsToolFinalHistoryOnceWithoutAssistantMessage() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let agent = TextAgent<Void>(
+            name: "test",
+            model: model,
+            toolUseBehavior: .stopOnFirstTool,
+            tools: [tool]
+        )
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), session: session)
+
+        _ = try await collect(stream)
+
+        #expect(try await session.getItems(limit: nil) == [
+            .message(role: "user", content: "Weather?"),
+            .functionCall(callID: "call_1", name: "get_weather", arguments: "{}"),
+            .functionCallOutput(callID: "call_1", output: "sunny"),
         ])
     }
 

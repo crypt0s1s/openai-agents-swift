@@ -1,5 +1,11 @@
 import Foundation
 
+public enum ToolUseBehavior: Sendable, Equatable {
+    case runLLMAgain
+    case stopOnFirstTool
+    case stopAtToolNames(Set<String>)
+}
+
 public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     internal let identity: UUID
     public let name: String
@@ -7,6 +13,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
     public let model: any Model
     public let modelSettings: ModelSettings?
     public let resetToolChoice: Bool
+    public let toolUseBehavior: ToolUseBehavior
     public let tools: [FunctionTool<Context>]
     public let handoffDescription: String?
     public let handoffs: [Handoff<Context, Output>]
@@ -21,6 +28,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, Output>] = [],
@@ -35,6 +43,7 @@ public struct Agent<Context: Sendable, Output: Sendable>: Sendable {
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice
+        self.toolUseBehavior = toolUseBehavior
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
@@ -54,6 +63,7 @@ public extension Agent where Output == String {
         model: any Model,
         modelSettings: ModelSettings? = nil,
         resetToolChoice: Bool = true,
+        toolUseBehavior: ToolUseBehavior = .runLLMAgain,
         tools: [FunctionTool<Context>] = [],
         handoffDescription: String? = nil,
         handoffs: [Handoff<Context, String>] = [],
@@ -67,6 +77,7 @@ public extension Agent where Output == String {
         self.model = model
         self.modelSettings = modelSettings
         self.resetToolChoice = resetToolChoice
+        self.toolUseBehavior = toolUseBehavior
         self.tools = tools
         self.handoffDescription = handoffDescription
         self.handoffs = handoffs
