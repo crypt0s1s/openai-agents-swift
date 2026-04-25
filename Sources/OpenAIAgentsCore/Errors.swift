@@ -33,3 +33,33 @@ public struct GuardrailExecutionFailed: Error, Sendable, Equatable {
         self.message = message
     }
 }
+
+public struct ToolInputGuardrailTripwireTriggered: Error, Sendable, Equatable {
+    public let result: ToolInputGuardrailResult
+    public let priorResults: [ToolInputGuardrailResult]
+
+    public init(result: ToolInputGuardrailResult, priorResults: [ToolInputGuardrailResult] = []) {
+        self.result = result
+        self.priorResults = priorResults
+    }
+}
+
+public struct ToolOutputGuardrailTripwireTriggered: Error, Sendable, Equatable {
+    public let result: ToolOutputGuardrailResult
+    public let priorResults: [ToolOutputGuardrailResult]
+
+    public init(result: ToolOutputGuardrailResult, priorResults: [ToolOutputGuardrailResult] = []) {
+        self.result = result
+        self.priorResults = priorResults
+    }
+}
+
+public struct ToolGuardrailExecutionFailed: Error, Sendable, Equatable {
+    public let guardrail: ToolGuardrailMetadata
+    public let message: String
+
+    public init(guardrail: ToolGuardrailMetadata, message: String) {
+        self.guardrail = guardrail
+        self.message = message
+    }
+}

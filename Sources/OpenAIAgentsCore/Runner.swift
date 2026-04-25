@@ -209,6 +209,8 @@ public actor Runner {
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
         var agentsWithResettableToolUse: Set<UUID> = []
+        var toolInputGuardrailResults: [ToolInputGuardrailResult] = []
+        var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
 
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
@@ -246,7 +248,9 @@ public actor Runner {
                     contextWrapper: contextWrapper,
                     agent: runItemAgent,
                     responseID: response.responseID,
-                    newItems: &newItems
+                    newItems: &newItems,
+                    toolInputGuardrailResults: &toolInputGuardrailResults,
+                    toolOutputGuardrailResults: &toolOutputGuardrailResults
                 )
                 if result.usedResettableTool {
                     agentsWithResettableToolUse.insert(currentAgent.identity)
@@ -289,7 +293,9 @@ public actor Runner {
                 lastAgent: currentAgent,
                 contextWrapper: contextWrapper,
                 inputGuardrailResults: inputGuardrailResults,
-                outputGuardrailResults: outputGuardrailResults
+                outputGuardrailResults: outputGuardrailResults,
+                toolInputGuardrailResults: toolInputGuardrailResults,
+                toolOutputGuardrailResults: toolOutputGuardrailResults
             )
             try await session?.addItems(currentInputItemsForSession + result.output)
             return result
@@ -345,6 +351,8 @@ public actor Runner {
         var nextPreviousResponseID = previousResponseID
         var currentAgent = agent
         var agentsWithResettableToolUse: Set<UUID> = []
+        var toolInputGuardrailResults: [ToolInputGuardrailResult] = []
+        var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
 
         for turn in 0..<maxTurns {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
@@ -386,7 +394,9 @@ public actor Runner {
                     contextWrapper: contextWrapper,
                     agent: runItemAgent,
                     responseID: response.responseID,
-                    newItems: &newItems
+                    newItems: &newItems,
+                    toolInputGuardrailResults: &toolInputGuardrailResults,
+                    toolOutputGuardrailResults: &toolOutputGuardrailResults
                 ) { item in
                     continuation.yield(.runItemStreamEvent(RunItemStreamEvent(
                         name: self.streamEventName(for: item),
@@ -441,7 +451,9 @@ public actor Runner {
                 lastAgent: currentAgent,
                 contextWrapper: contextWrapper,
                 inputGuardrailResults: inputGuardrailResults,
-                outputGuardrailResults: outputGuardrailResults
+                outputGuardrailResults: outputGuardrailResults,
+                toolInputGuardrailResults: toolInputGuardrailResults,
+                toolOutputGuardrailResults: toolOutputGuardrailResults
             )
             return result
         }
@@ -648,6 +660,8 @@ public actor Runner {
         agent: RunItemAgent,
         responseID: String?,
         newItems: inout [RunItem],
+        toolInputGuardrailResults: inout [ToolInputGuardrailResult],
+        toolOutputGuardrailResults: inout [ToolOutputGuardrailResult],
         onNewItem: ((RunItem) -> Void)? = nil
     ) async throws -> FunctionCallInvocationResult<Context, Output> {
         var validatedCalls: [ValidatedFunctionCall<Context, Output>] = []
@@ -697,17 +711,48 @@ public actor Runner {
             guard case let .tool(callID, name, arguments, tool) = call else {
                 continue
             }
-            do {
-                let output = try await tool.invoke(contextWrapper, arguments)
-                outputs.append(FunctionCallOutput(callID: callID, output: output))
+            let toolCall = ToolCallItem(
+                agent: agent,
+                callID: callID,
+                name: name,
+                arguments: arguments,
+                responseID: responseID
+            )
+            if let rejectedOutput = try await runToolInputGuardrails(
+                tool.inputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: agent,
+                toolCall: toolCall,
+                allResults: &toolInputGuardrailResults
+            ) {
+                outputs.append(FunctionCallOutput(callID: callID, output: rejectedOutput))
                 appendRunItem(.toolCallOutput(ToolCallOutputItem(
                     agent: agent,
                     callID: callID,
-                    output: output
+                    output: rejectedOutput
                 )), to: &newItems, onNewItem: onNewItem)
+                continue
+            }
+            let rawOutput: String
+            do {
+                rawOutput = try await tool.invoke(contextWrapper, arguments)
             } catch {
                 throw AgentError.toolInvocationFailed(name: name)
             }
+            let output = try await runToolOutputGuardrails(
+                tool.outputGuardrails,
+                contextWrapper: contextWrapper,
+                agent: agent,
+                toolCall: toolCall,
+                output: rawOutput,
+                allResults: &toolOutputGuardrailResults
+            )
+            outputs.append(FunctionCallOutput(callID: callID, output: output))
+            appendRunItem(.toolCallOutput(ToolCallOutputItem(
+                agent: agent,
+                callID: callID,
+                output: output
+            )), to: &newItems, onNewItem: onNewItem)
         }
 
         var targetAgent: Agent<Context, Output>?
@@ -740,6 +785,89 @@ public actor Runner {
             targetAgent: targetAgent,
             usedResettableTool: !validatedCalls.isEmpty
         )
+    }
+
+    private func runToolInputGuardrails<Context: Sendable>(
+        _ guardrails: [ToolInputGuardrail<Context>],
+        contextWrapper: RunContext<Context>,
+        agent: RunItemAgent,
+        toolCall: ToolCallItem,
+        allResults: inout [ToolInputGuardrailResult]
+    ) async throws -> String? {
+        var priorResults: [ToolInputGuardrailResult] = []
+        for guardrail in guardrails {
+            let metadata = ToolGuardrailMetadata(
+                kind: .input,
+                name: guardrail.name,
+                toolName: toolCall.name,
+                callID: toolCall.callID,
+                agent: agent
+            )
+            let output: ToolGuardrailFunctionOutput
+            do {
+                output = try await guardrail.execute(ToolInputGuardrailData(
+                    context: contextWrapper,
+                    agent: agent,
+                    toolCall: toolCall
+                ))
+            } catch {
+                throw ToolGuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+            }
+            let result = ToolInputGuardrailResult(guardrail: metadata, output: output)
+            allResults.append(result)
+            switch output.behavior {
+            case .allow:
+                priorResults.append(result)
+            case let .rejectContent(message):
+                return message
+            case .throwException:
+                throw ToolInputGuardrailTripwireTriggered(result: result, priorResults: priorResults)
+            }
+        }
+        return nil
+    }
+
+    private func runToolOutputGuardrails<Context: Sendable>(
+        _ guardrails: [ToolOutputGuardrail<Context>],
+        contextWrapper: RunContext<Context>,
+        agent: RunItemAgent,
+        toolCall: ToolCallItem,
+        output: String,
+        allResults: inout [ToolOutputGuardrailResult]
+    ) async throws -> String {
+        let currentOutput = output
+        var priorResults: [ToolOutputGuardrailResult] = []
+        for guardrail in guardrails {
+            let metadata = ToolGuardrailMetadata(
+                kind: .output,
+                name: guardrail.name,
+                toolName: toolCall.name,
+                callID: toolCall.callID,
+                agent: agent
+            )
+            let guardrailOutput: ToolGuardrailFunctionOutput
+            do {
+                guardrailOutput = try await guardrail.execute(ToolOutputGuardrailData(
+                    context: contextWrapper,
+                    agent: agent,
+                    toolCall: toolCall,
+                    output: currentOutput
+                ))
+            } catch {
+                throw ToolGuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+            }
+            let result = ToolOutputGuardrailResult(guardrail: metadata, output: guardrailOutput)
+            allResults.append(result)
+            switch guardrailOutput.behavior {
+            case .allow:
+                priorResults.append(result)
+            case let .rejectContent(message):
+                return message
+            case .throwException:
+                throw ToolOutputGuardrailTripwireTriggered(result: result, priorResults: priorResults)
+            }
+        }
+        return currentOutput
     }
 
     private func appendRunItem(

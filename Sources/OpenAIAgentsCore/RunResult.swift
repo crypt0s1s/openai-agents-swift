@@ -9,6 +9,8 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
     public let contextWrapper: RunContext<Context>
     public let inputGuardrailResults: [InputGuardrailResult]
     public let outputGuardrailResults: [OutputGuardrailResult<Output>]
+    public let toolInputGuardrailResults: [ToolInputGuardrailResult]
+    public let toolOutputGuardrailResults: [ToolOutputGuardrailResult]
 
     init(
         input: String?,
@@ -20,7 +22,9 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         lastAgent: Agent<Context, Output>,
         contextWrapper: RunContext<Context>,
         inputGuardrailResults: [InputGuardrailResult] = [],
-        outputGuardrailResults: [OutputGuardrailResult<Output>] = []
+        outputGuardrailResults: [OutputGuardrailResult<Output>] = [],
+        toolInputGuardrailResults: [ToolInputGuardrailResult] = [],
+        toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
     ) {
         self.input = input
         self.modelInput = modelInput
@@ -32,6 +36,8 @@ public struct RunResult<Context: Sendable, Output: Sendable>: Sendable {
         self.contextWrapper = contextWrapper
         self.inputGuardrailResults = inputGuardrailResults
         self.outputGuardrailResults = outputGuardrailResults
+        self.toolInputGuardrailResults = toolInputGuardrailResults
+        self.toolOutputGuardrailResults = toolOutputGuardrailResults
     }
 
     public var output: [ModelInputItem] {
