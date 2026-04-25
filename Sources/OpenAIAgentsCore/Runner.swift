@@ -275,7 +275,9 @@ public actor Runner {
                 agent.inputGuardrails + inputGuardrails,
                 contextWrapper: contextWrapper,
                 agent: agent,
-                input: guardrailInputText(from: modelInput)
+                input: guardrailInputText(from: modelInput),
+                trace: trace,
+                parentID: taskSpan.id
             )
         } catch let error as InputGuardrailTripwireTriggered {
             try await session?.addItems(currentInputItemsForSession)
@@ -289,18 +291,11 @@ public actor Runner {
         var agentsWithResettableToolUse: Set<UUID> = []
         var toolInputGuardrailResults: [ToolInputGuardrailResult] = []
         var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
+        var agentSpan: Span?
 
         for turn in 0..<maxTurns {
-            var turnSpan = await startSpan(
-                trace: trace,
-                parentID: taskSpan.id,
-                data: .turn(TurnSpanData(
-                    index: turn,
-                    agentName: currentAgent.name,
-                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
-                ))
-            )
             var turnUsage = Usage()
+            var turnSpan: Span?
             do {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
@@ -311,6 +306,27 @@ public actor Runner {
                 from: currentAgent.handoffs,
                 currentAgent: currentAgent,
                 contextWrapper: contextWrapper
+            )
+            if agentSpan == nil {
+                agentSpan = await startSpan(
+                    trace: trace,
+                    parentID: taskSpan.id,
+                    data: .agent(AgentSpanData(
+                        name: currentAgent.name,
+                        tools: enabledTools.map(\.name),
+                        handoffs: enabledHandoffs.map(\.agentName),
+                        outputType: currentAgent.outputSchema == nil ? nil : String(describing: Output.self)
+                    ))
+                )
+            }
+            turnSpan = await startSpan(
+                trace: trace,
+                parentID: agentSpan?.id,
+                data: .turn(TurnSpanData(
+                    index: turn,
+                    agentName: currentAgent.name,
+                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
+                ))
             )
             let modelSettings = effectiveModelSettings(
                 for: currentAgent,
@@ -328,7 +344,7 @@ public actor Runner {
             try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
             var responseSpan = await startSpan(
                 trace: trace,
-                parentID: turnSpan.id,
+                parentID: turnSpan?.id,
                 data: .response(ResponseSpanData())
             )
             let response: ModelResponse
@@ -367,12 +383,18 @@ public actor Runner {
                     responseID: response.responseID,
                     newItems: &newItems,
                     toolInputGuardrailResults: &toolInputGuardrailResults,
-                    toolOutputGuardrailResults: &toolOutputGuardrailResults
+                    toolOutputGuardrailResults: &toolOutputGuardrailResults,
+                    trace: trace,
+                    turnSpan: turnSpan
                 )
                 if result.usedResettableTool {
                     agentsWithResettableToolUse.insert(currentAgent.identity)
                 }
                 if let targetAgent = result.targetAgent {
+                    if let openAgentSpan = agentSpan {
+                        agentSpan = await endSpan(openAgentSpan)
+                    }
+                    agentSpan = nil
                     currentAgent = targetAgent
                 }
                 (nextInput, nextPreviousResponseID) = nextTurnInput(
@@ -381,8 +403,10 @@ public actor Runner {
                     outputs: result.outputs,
                     responseID: response.responseID
                 )
-                turnSpan.data.usage = turnUsage
-                _ = await endSpan(turnSpan)
+                turnSpan?.data.usage = turnUsage
+                if let openTurnSpan = turnSpan {
+                    _ = await endSpan(openTurnSpan)
+                }
                 continue
             }
 
@@ -394,7 +418,9 @@ public actor Runner {
                 currentAgent.outputGuardrails + outputGuardrails,
                 contextWrapper: contextWrapper,
                 agent: currentAgent,
-                output: finalOutput
+                output: finalOutput,
+                trace: trace,
+                parentID: turnSpan?.id
             )
             try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
             newItems.append(.messageOutput(MessageOutputItem(
@@ -418,13 +444,24 @@ public actor Runner {
                 toolOutputGuardrailResults: toolOutputGuardrailResults
             )
             try await session?.addItems(currentInputItemsForSession + result.output)
-            turnSpan.data.usage = turnUsage
-            _ = await endSpan(turnSpan)
+            turnSpan?.data.usage = turnUsage
+            if let openTurnSpan = turnSpan {
+                _ = await endSpan(openTurnSpan)
+            }
+            if let openAgentSpan = agentSpan {
+                agentSpan = await endSpan(openAgentSpan)
+            }
             return result
             } catch {
-                turnSpan.error = SpanError(error)
-                turnSpan.data.usage = turnUsage
-                _ = await endSpan(turnSpan)
+                if var openTurnSpan = turnSpan {
+                    openTurnSpan.error = SpanError(error)
+                    openTurnSpan.data.usage = turnUsage
+                    _ = await endSpan(openTurnSpan)
+                }
+                if var openAgentSpan = agentSpan {
+                    openAgentSpan.error = SpanError(error)
+                    _ = await endSpan(openAgentSpan)
+                }
                 throw error
             }
         }
@@ -535,7 +572,9 @@ public actor Runner {
                 agent.inputGuardrails + inputGuardrails,
                 contextWrapper: contextWrapper,
                 agent: agent,
-                input: guardrailInputText(from: modelInput)
+                input: guardrailInputText(from: modelInput),
+                trace: trace,
+                parentID: taskSpan.id
             )
         } catch let error as InputGuardrailTripwireTriggered {
             try await session?.addItems(currentInputItemsForSession)
@@ -549,18 +588,11 @@ public actor Runner {
         var agentsWithResettableToolUse: Set<UUID> = []
         var toolInputGuardrailResults: [ToolInputGuardrailResult] = []
         var toolOutputGuardrailResults: [ToolOutputGuardrailResult] = []
+        var agentSpan: Span?
 
         for turn in 0..<maxTurns {
-            var turnSpan = await startSpan(
-                trace: trace,
-                parentID: taskSpan.id,
-                data: .turn(TurnSpanData(
-                    index: turn,
-                    agentName: currentAgent.name,
-                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
-                ))
-            )
             var turnUsage = Usage()
+            var turnSpan: Span?
             do {
             let outputFormat = currentAgent.outputSchema?.modelOutputFormat
             let runItemAgent = RunItemAgent(name: currentAgent.name)
@@ -571,6 +603,27 @@ public actor Runner {
                 from: currentAgent.handoffs,
                 currentAgent: currentAgent,
                 contextWrapper: contextWrapper
+            )
+            if agentSpan == nil {
+                agentSpan = await startSpan(
+                    trace: trace,
+                    parentID: taskSpan.id,
+                    data: .agent(AgentSpanData(
+                        name: currentAgent.name,
+                        tools: enabledTools.map(\.name),
+                        handoffs: enabledHandoffs.map(\.agentName),
+                        outputType: currentAgent.outputSchema == nil ? nil : String(describing: Output.self)
+                    ))
+                )
+            }
+            turnSpan = await startSpan(
+                trace: trace,
+                parentID: agentSpan?.id,
+                data: .turn(TurnSpanData(
+                    index: turn,
+                    agentName: currentAgent.name,
+                    input: tracing.includeSensitiveData ? guardrailInputText(from: nextInput) : nil
+                ))
             )
             let modelSettings = effectiveModelSettings(
                 for: currentAgent,
@@ -588,7 +641,7 @@ public actor Runner {
             try await callLLMStartHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, request: request)
             var responseSpan = await startSpan(
                 trace: trace,
-                parentID: turnSpan.id,
+                parentID: turnSpan?.id,
                 data: .response(ResponseSpanData())
             )
             let response: ModelResponse
@@ -631,7 +684,9 @@ public actor Runner {
                     responseID: response.responseID,
                     newItems: &newItems,
                     toolInputGuardrailResults: &toolInputGuardrailResults,
-                    toolOutputGuardrailResults: &toolOutputGuardrailResults
+                    toolOutputGuardrailResults: &toolOutputGuardrailResults,
+                    trace: trace,
+                    turnSpan: turnSpan
                 ) { item in
                     continuation.yield(.runItemStreamEvent(RunItemStreamEvent(
                         name: self.streamEventName(for: item),
@@ -642,6 +697,10 @@ public actor Runner {
                     agentsWithResettableToolUse.insert(currentAgent.identity)
                 }
                 if let targetAgent = result.targetAgent {
+                    if let openAgentSpan = agentSpan {
+                        agentSpan = await endSpan(openAgentSpan)
+                    }
+                    agentSpan = nil
                     currentAgent = targetAgent
                     await state.setCurrentAgent(targetAgent)
                     continuation.yield(.agentUpdatedStreamEvent(targetAgent))
@@ -652,8 +711,10 @@ public actor Runner {
                     outputs: result.outputs,
                     responseID: response.responseID
                 )
-                turnSpan.data.usage = turnUsage
-                _ = await endSpan(turnSpan)
+                turnSpan?.data.usage = turnUsage
+                if let openTurnSpan = turnSpan {
+                    _ = await endSpan(openTurnSpan)
+                }
                 continue
             }
 
@@ -665,7 +726,9 @@ public actor Runner {
                 currentAgent.outputGuardrails + outputGuardrails,
                 contextWrapper: contextWrapper,
                 agent: currentAgent,
-                output: finalOutput
+                output: finalOutput,
+                trace: trace,
+                parentID: turnSpan?.id
             )
             try await callAgentEndHooks(hooks, contextWrapper: contextWrapper, agent: currentAgent, output: finalOutput)
             let item = RunItem.messageOutput(MessageOutputItem(
@@ -693,13 +756,24 @@ public actor Runner {
                 toolInputGuardrailResults: toolInputGuardrailResults,
                 toolOutputGuardrailResults: toolOutputGuardrailResults
             )
-            turnSpan.data.usage = turnUsage
-            _ = await endSpan(turnSpan)
+            turnSpan?.data.usage = turnUsage
+            if let openTurnSpan = turnSpan {
+                _ = await endSpan(openTurnSpan)
+            }
+            if let openAgentSpan = agentSpan {
+                agentSpan = await endSpan(openAgentSpan)
+            }
             return result
             } catch {
-                turnSpan.error = SpanError(error)
-                turnSpan.data.usage = turnUsage
-                _ = await endSpan(turnSpan)
+                if var openTurnSpan = turnSpan {
+                    openTurnSpan.error = SpanError(error)
+                    openTurnSpan.data.usage = turnUsage
+                    _ = await endSpan(openTurnSpan)
+                }
+                if var openAgentSpan = agentSpan {
+                    openAgentSpan.error = SpanError(error)
+                    _ = await endSpan(openAgentSpan)
+                }
                 throw error
             }
         }
@@ -730,22 +804,41 @@ public actor Runner {
         _ guardrails: [InputGuardrail<Context, Output>],
         contextWrapper: RunContext<Context>,
         agent: Agent<Context, Output>,
-        input: String
+        input: String,
+        trace: Trace,
+        parentID: String?
     ) async throws -> [InputGuardrailResult] {
         var results: [InputGuardrailResult] = []
         for guardrail in guardrails {
             let metadata = GuardrailMetadata(kind: .input, name: guardrail.name)
+            var guardrailSpan = await startSpan(
+                trace: trace,
+                parentID: parentID,
+                data: .guardrail(GuardrailSpanData(name: guardrail.name, kind: .input))
+            )
             let output: GuardrailFunctionOutput
             do {
                 output = try await guardrail.execute(contextWrapper, agent, input)
             } catch {
-                throw GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+                let executionError = GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+                guardrailSpan.error = SpanError(executionError)
+                _ = await endSpan(guardrailSpan)
+                throw executionError
             }
             let result = InputGuardrailResult(guardrail: metadata, output: output)
             results.append(result)
+            guardrailSpan.data = .guardrail(GuardrailSpanData(
+                name: guardrail.name,
+                kind: .input,
+                triggered: output.tripwireTriggered
+            ))
             if output.tripwireTriggered {
-                throw InputGuardrailTripwireTriggered(result: result)
+                let tripwireError = InputGuardrailTripwireTriggered(result: result)
+                guardrailSpan.error = SpanError(tripwireError)
+                _ = await endSpan(guardrailSpan)
+                throw tripwireError
             }
+            guardrailSpan = await endSpan(guardrailSpan)
         }
         return results
     }
@@ -754,16 +847,26 @@ public actor Runner {
         _ guardrails: [OutputGuardrail<Context, Output>],
         contextWrapper: RunContext<Context>,
         agent: Agent<Context, Output>,
-        output: Output
+        output: Output,
+        trace: Trace,
+        parentID: String?
     ) async throws -> [OutputGuardrailResult<Output>] {
         var results: [OutputGuardrailResult<Output>] = []
         for guardrail in guardrails {
             let metadata = GuardrailMetadata(kind: .output, name: guardrail.name)
+            var guardrailSpan = await startSpan(
+                trace: trace,
+                parentID: parentID,
+                data: .guardrail(GuardrailSpanData(name: guardrail.name, kind: .output))
+            )
             let guardrailOutput: GuardrailFunctionOutput
             do {
                 guardrailOutput = try await guardrail.execute(contextWrapper, agent, output)
             } catch {
-                throw GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+                let executionError = GuardrailExecutionFailed(guardrail: metadata, message: String(describing: error))
+                guardrailSpan.error = SpanError(executionError)
+                _ = await endSpan(guardrailSpan)
+                throw executionError
             }
             let result = OutputGuardrailResult(
                 guardrail: metadata,
@@ -772,9 +875,18 @@ public actor Runner {
                 output: guardrailOutput
             )
             results.append(result)
+            guardrailSpan.data = .guardrail(GuardrailSpanData(
+                name: guardrail.name,
+                kind: .output,
+                triggered: guardrailOutput.tripwireTriggered
+            ))
             if guardrailOutput.tripwireTriggered {
-                throw OutputGuardrailTripwireTriggered(result: result)
+                let tripwireError = OutputGuardrailTripwireTriggered(result: result)
+                guardrailSpan.error = SpanError(tripwireError)
+                _ = await endSpan(guardrailSpan)
+                throw tripwireError
             }
+            guardrailSpan = await endSpan(guardrailSpan)
         }
         return results
     }
@@ -910,6 +1022,8 @@ public actor Runner {
         newItems: inout [RunItem],
         toolInputGuardrailResults: inout [ToolInputGuardrailResult],
         toolOutputGuardrailResults: inout [ToolOutputGuardrailResult],
+        trace: Trace,
+        turnSpan: Span?,
         onNewItem: ((RunItem) -> Void)? = nil
     ) async throws -> FunctionCallInvocationResult<Context, Output> {
         var validatedCalls: [ValidatedFunctionCall<Context, Output>] = []
@@ -981,35 +1095,56 @@ public actor Runner {
                 )), to: &newItems, onNewItem: onNewItem)
                 continue
             }
-            try await callToolStartHooks(
-                hooks,
-                contextWrapper: contextWrapper,
-                agent: currentAgent,
-                tool: tool,
-                toolCall: toolCall
+            var functionSpan = await startSpan(
+                trace: trace,
+                parentID: turnSpan?.id,
+                data: .function(FunctionSpanData(
+                    name: name,
+                    arguments: tracing.includeSensitiveData ? arguments : nil
+                ))
             )
-            let rawOutput: String
+            let output: String
             do {
-                rawOutput = try await tool.invoke(contextWrapper, arguments)
+                try await callToolStartHooks(
+                    hooks,
+                    contextWrapper: contextWrapper,
+                    agent: currentAgent,
+                    tool: tool,
+                    toolCall: toolCall
+                )
+                let rawOutput: String
+                do {
+                    rawOutput = try await tool.invoke(contextWrapper, arguments)
+                } catch {
+                    throw AgentError.toolInvocationFailed(name: name)
+                }
+                output = try await runToolOutputGuardrails(
+                    tool.outputGuardrails,
+                    contextWrapper: contextWrapper,
+                    agent: agent,
+                    toolCall: toolCall,
+                    output: rawOutput,
+                    allResults: &toolOutputGuardrailResults
+                )
+                try await callToolEndHooks(
+                    hooks,
+                    contextWrapper: contextWrapper,
+                    agent: currentAgent,
+                    tool: tool,
+                    toolCall: toolCall,
+                    output: output
+                )
+                functionSpan.data = .function(FunctionSpanData(
+                    name: name,
+                    arguments: tracing.includeSensitiveData ? arguments : nil,
+                    output: tracing.includeSensitiveData ? output : nil
+                ))
+                functionSpan = await endSpan(functionSpan)
             } catch {
-                throw AgentError.toolInvocationFailed(name: name)
+                functionSpan.error = SpanError(error)
+                _ = await endSpan(functionSpan)
+                throw error
             }
-            let output = try await runToolOutputGuardrails(
-                tool.outputGuardrails,
-                contextWrapper: contextWrapper,
-                agent: agent,
-                toolCall: toolCall,
-                output: rawOutput,
-                allResults: &toolOutputGuardrailResults
-            )
-            try await callToolEndHooks(
-                hooks,
-                contextWrapper: contextWrapper,
-                agent: currentAgent,
-                tool: tool,
-                toolCall: toolCall,
-                output: output
-            )
             outputs.append(FunctionCallOutput(callID: callID, output: output))
             appendRunItem(.toolCallOutput(ToolCallOutputItem(
                 agent: agent,
@@ -1031,7 +1166,21 @@ public actor Runner {
                 continue
             }
 
-            let target = try await handoff.invoke(contextWrapper, arguments)
+            var handoffSpan = await startSpan(
+                trace: trace,
+                parentID: turnSpan?.id,
+                data: .handoff(HandoffSpanData(fromAgent: currentAgent.name))
+            )
+            let target: Agent<Context, Output>
+            do {
+                target = try await handoff.invoke(contextWrapper, arguments)
+                handoffSpan.data = .handoff(HandoffSpanData(fromAgent: currentAgent.name, toAgent: target.name))
+                handoffSpan = await endSpan(handoffSpan)
+            } catch {
+                handoffSpan.error = SpanError(error)
+                _ = await endSpan(handoffSpan)
+                throw error
+            }
             try await callHandoffHooks(
                 hooks,
                 contextWrapper: contextWrapper,

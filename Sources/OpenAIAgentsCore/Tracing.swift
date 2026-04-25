@@ -73,7 +73,6 @@ public enum SpanData: Sendable, Equatable {
     case function(FunctionSpanData)
     case handoff(HandoffSpanData)
     case guardrail(GuardrailSpanData)
-    case custom(CustomSpanData)
 
     public var usage: Usage? {
         get {
@@ -84,7 +83,7 @@ public enum SpanData: Sendable, Equatable {
                 data.usage
             case .response(let data):
                 data.usage
-            case .agent, .function, .handoff, .guardrail, .custom:
+            case .agent, .function, .handoff, .guardrail:
                 nil
             }
         }
@@ -99,7 +98,7 @@ public enum SpanData: Sendable, Equatable {
             case .response(var data):
                 data.usage = newValue
                 self = .response(data)
-            case .agent, .function, .handoff, .guardrail, .custom:
+            case .agent, .function, .handoff, .guardrail:
                 break
             }
         }
@@ -148,9 +147,15 @@ public struct ResponseSpanData: Sendable, Equatable {
 
 public struct AgentSpanData: Sendable, Equatable {
     public var name: String
+    public var tools: [String]?
+    public var handoffs: [String]?
+    public var outputType: String?
 
-    public init(name: String) {
+    public init(name: String, tools: [String]? = nil, handoffs: [String]? = nil, outputType: String? = nil) {
         self.name = name
+        self.tools = tools
+        self.handoffs = handoffs
+        self.outputType = outputType
     }
 }
 
@@ -179,20 +184,12 @@ public struct HandoffSpanData: Sendable, Equatable {
 public struct GuardrailSpanData: Sendable, Equatable {
     public var name: String
     public var kind: GuardrailKind
+    public var triggered: Bool
 
-    public init(name: String, kind: GuardrailKind) {
+    public init(name: String, kind: GuardrailKind, triggered: Bool = false) {
         self.name = name
         self.kind = kind
-    }
-}
-
-public struct CustomSpanData: Sendable, Equatable {
-    public var name: String
-    public var metadata: [String: String]
-
-    public init(name: String, metadata: [String: String] = [:]) {
-        self.name = name
-        self.metadata = metadata
+        self.triggered = triggered
     }
 }
 
