@@ -54,6 +54,56 @@ struct RunnerTests {
     }
 
     @Test
+    func runForwardsConversationIDIntoModelRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Hello"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        _ = try await Runner().run(agent, input: "Hi", context: (), conversationID: "conv_123")
+
+        let requests = await model.requests
+        #expect(requests.first?.conversationID == "conv_123")
+    }
+
+    @Test
+    func runToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            ),
+            ModelResponse(responseID: "resp_2", outputText: "Done"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [weatherTool(output: "sunny")])
+
+        _ = try await Runner().run(agent, input: "Weather?", context: (), conversationID: "conv_123")
+
+        let requests = await model.requests
+        #expect(requests.map(\.conversationID) == ["conv_123", "conv_123"])
+    }
+
+    @Test
+    func runAcceptsConversationIDWithPreviousResponseIDInModelRequest() async throws {
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Hello"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        _ = try await Runner().run(
+            agent,
+            input: "Hi",
+            context: (),
+            previousResponseID: "resp_previous",
+            conversationID: "conv_123"
+        )
+
+        let request = try #require(await model.requests.first)
+        #expect(request.previousResponseID == "resp_previous")
+        #expect(request.conversationID == "conv_123")
+    }
+
+    @Test
     func dynamicInstructionsReceiveCurrentContextAndAgent() async throws {
         let model = FakeModel(responses: [
             ModelResponse(outputText: "Hello"),
@@ -1722,6 +1772,28 @@ struct RunnerTests {
                 input: "Hello",
                 context: (),
                 previousResponseID: "resp_previous",
+                session: session
+            )
+        }
+        #expect(await model.requests.isEmpty)
+    }
+
+    @Test
+    func sessionAndConversationIDThrowsBeforeModelCall() async throws {
+        let session = MemorySession()
+        let model = FakeModel(responses: [
+            ModelResponse(responseID: "resp_1", outputText: "Unused"),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        await #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Session and conversationID cannot be used together."
+        )) {
+            _ = try await Runner().run(
+                agent,
+                input: "Hello",
+                context: (),
+                conversationID: "conv_123",
                 session: session
             )
         }

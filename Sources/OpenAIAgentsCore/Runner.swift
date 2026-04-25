@@ -13,6 +13,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         session: (any Session)? = nil,
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
@@ -27,6 +28,7 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            conversationID: conversationID,
             session: session,
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
@@ -42,6 +44,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         session: (any Session)? = nil,
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
@@ -56,6 +59,7 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            conversationID: conversationID,
             session: session,
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
@@ -72,6 +76,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        conversationID: String?,
         session: (any Session)?,
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
@@ -91,6 +96,7 @@ public actor Runner {
                         context: context,
                         maxTurns: maxTurns,
                         previousResponseID: previousResponseID,
+                        conversationID: conversationID,
                         session: session,
                         sessionSettings: sessionSettings,
                         modelSettings: modelSettings,
@@ -126,6 +132,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         session: (any Session)? = nil,
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
@@ -140,6 +147,7 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            conversationID: conversationID,
             session: session,
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
@@ -155,6 +163,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int = 10,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         session: (any Session)? = nil,
         sessionSettings: SessionSettings? = nil,
         modelSettings: ModelSettings? = nil,
@@ -169,6 +178,7 @@ public actor Runner {
             context: context,
             maxTurns: maxTurns,
             previousResponseID: previousResponseID,
+            conversationID: conversationID,
             session: session,
             sessionSettings: sessionSettings,
             modelSettings: modelSettings,
@@ -185,6 +195,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        conversationID: String?,
         session: (any Session)?,
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
@@ -198,6 +209,11 @@ public actor Runner {
         if session != nil, previousResponseID != nil {
             throw AgentError.invalidRunConfiguration(
                 message: "Session and previousResponseID cannot be used together."
+            )
+        }
+        if session != nil, conversationID != nil {
+            throw AgentError.invalidRunConfiguration(
+                message: "Session and conversationID cannot be used together."
             )
         }
 
@@ -218,6 +234,7 @@ public actor Runner {
                 context: context,
                 maxTurns: maxTurns,
                 previousResponseID: previousResponseID,
+                conversationID: conversationID,
                 session: session,
                 sessionSettings: sessionSettings,
                 modelSettings: modelSettings,
@@ -254,6 +271,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        conversationID: String?,
         session: (any Session)?,
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
@@ -341,6 +359,7 @@ public actor Runner {
                 systemInstructions: systemInstructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
+                conversationID: conversationID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings
@@ -520,6 +539,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        conversationID: String?,
         session: (any Session)?,
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
@@ -535,6 +555,11 @@ public actor Runner {
         if session != nil, previousResponseID != nil {
             throw AgentError.invalidRunConfiguration(
                 message: "Session and previousResponseID cannot be used together."
+            )
+        }
+        if session != nil, conversationID != nil {
+            throw AgentError.invalidRunConfiguration(
+                message: "Session and conversationID cannot be used together."
             )
         }
 
@@ -555,6 +580,7 @@ public actor Runner {
                 context: context,
                 maxTurns: maxTurns,
                 previousResponseID: previousResponseID,
+                conversationID: conversationID,
                 session: session,
                 sessionSettings: sessionSettings,
                 modelSettings: modelSettings,
@@ -593,6 +619,7 @@ public actor Runner {
         context: Context,
         maxTurns: Int,
         previousResponseID: String?,
+        conversationID: String?,
         session: (any Session)?,
         sessionSettings: SessionSettings?,
         modelSettings: ModelSettings?,
@@ -682,6 +709,7 @@ public actor Runner {
                 systemInstructions: systemInstructions,
                 input: nextInput,
                 previousResponseID: nextPreviousResponseID,
+                conversationID: conversationID,
                 tools: enabledTools.map(modelTool) + enabledHandoffs.map(modelTool),
                 outputFormat: outputFormat,
                 modelSettings: modelSettings

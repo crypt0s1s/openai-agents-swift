@@ -33,6 +33,58 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesConversation() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(input: .text("Hello"), conversationID: "conv_123"))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["conversation"] as? String == "conv_123")
+    }
+
+    @Test
+    func requestOmitsPreviousResponseIDWhenConversationIDExists() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            previousResponseID: "resp_previous",
+            conversationID: "conv_123"
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["conversation"] as? String == "conv_123")
+        #expect(body["previous_response_id"] == nil)
+    }
+
+    @Test
+    func streamingRequestPreservesConversationAndOmitsPreviousResponseIDWhenConversationIDExists() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            OpenAIStreamChunk(data: Data(#"{"type":"response.completed","response":{"id":"resp_123","output_text":"Hello"}}"#.utf8)),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        for try await _ in model.streamResponse(ModelRequest(
+            input: .text("Hello"),
+            previousResponseID: "resp_previous",
+            conversationID: "conv_123"
+        )) {}
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["conversation"] as? String == "conv_123")
+        #expect(body["previous_response_id"] == nil)
+        #expect(body["stream"] as? Bool == true)
+    }
+
+    @Test
     func topLevelOutputTextMapsToModelResponse() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(id: "resp_123", outputText: "Top level text"))

@@ -90,6 +90,7 @@ public struct ModelRequest: Sendable, Equatable {
     public let systemInstructions: String?
     public let input: ModelInput
     public let previousResponseID: String?
+    public let conversationID: String?
     public let tools: [ModelTool]
     public let outputFormat: ModelOutputFormat?
     public let modelSettings: ModelSettings
@@ -98,6 +99,7 @@ public struct ModelRequest: Sendable, Equatable {
         systemInstructions: String? = nil,
         input: ModelInput,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         tools: [ModelTool] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
@@ -105,6 +107,7 @@ public struct ModelRequest: Sendable, Equatable {
         self.systemInstructions = systemInstructions
         self.input = input
         self.previousResponseID = previousResponseID
+        self.conversationID = conversationID
         self.tools = tools
         self.outputFormat = outputFormat
         self.modelSettings = modelSettings
@@ -114,6 +117,7 @@ public struct ModelRequest: Sendable, Equatable {
         systemInstructions: String? = nil,
         input: String,
         previousResponseID: String? = nil,
+        conversationID: String? = nil,
         tools: [ModelTool] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
@@ -122,6 +126,7 @@ public struct ModelRequest: Sendable, Equatable {
             systemInstructions: systemInstructions,
             input: .text(input),
             previousResponseID: previousResponseID,
+            conversationID: conversationID,
             tools: tools,
             outputFormat: outputFormat,
             modelSettings: modelSettings

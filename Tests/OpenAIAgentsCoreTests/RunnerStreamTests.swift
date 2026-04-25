@@ -88,6 +88,70 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunForwardsConversationIDIntoModelRequest() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Hello")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(agent, input: "Hi", context: (), conversationID: "conv_123")
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.first?.conversationID == "conv_123")
+    }
+
+    @Test
+    func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(
+                responseID: "resp_1",
+                functionCalls: [FunctionCall(callID: "call_1", name: "get_weather", arguments: "{}")]
+            )),
+        ])
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_2", outputText: "Done")),
+        ])
+        let tool = FunctionTool<Void>(name: "get_weather", parameters: objectSchema) { _, _ in
+            "sunny"
+        }
+        let agent = TextAgent<Void>(name: "test", model: model, tools: [tool])
+
+        let stream = await Runner().runStreamed(agent, input: "Weather?", context: (), conversationID: "conv_123")
+        _ = try await collect(stream)
+
+        let requests = await model.requests
+        #expect(requests.map(\.conversationID) == ["conv_123", "conv_123"])
+    }
+
+    @Test
+    func streamedSessionAndConversationIDThrowsBeforeModelCall() async throws {
+        let session = MemorySession()
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Unused")),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(
+            agent,
+            input: "Hello",
+            context: (),
+            conversationID: "conv_123",
+            session: session
+        )
+
+        await #expect(throws: AgentError.invalidRunConfiguration(
+            message: "Session and conversationID cannot be used together."
+        )) {
+            _ = try await collect(stream)
+        }
+        #expect(await model.requests.isEmpty)
+    }
+
+    @Test
     func streamedRunAggregatesCompletedResponseUsageOnly() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
