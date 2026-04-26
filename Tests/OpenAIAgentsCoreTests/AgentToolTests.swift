@@ -33,21 +33,35 @@ struct AgentToolTests {
     func imageGenerationToolStoresProperties() {
         let tool = ImageGenerationTool(
             model: "gpt-image-1",
+            action: .edit,
             size: .square,
             quality: .high,
+            inputFidelity: .high,
+            inputImageMask: ImageGenerationInputImageMask(
+                fileID: "file_mask",
+                imageURL: "https://example.com/mask.png"
+            ),
             outputFormat: .webp,
             background: .transparent,
             moderation: .low,
-            outputCompression: 80
+            outputCompression: 80,
+            partialImages: 3
         )
 
         #expect(tool.model == "gpt-image-1")
+        #expect(tool.action == .edit)
         #expect(tool.size == .square)
         #expect(tool.quality == .high)
+        #expect(tool.inputFidelity == .high)
+        #expect(tool.inputImageMask == ImageGenerationInputImageMask(
+            fileID: "file_mask",
+            imageURL: "https://example.com/mask.png"
+        ))
         #expect(tool.outputFormat == .webp)
         #expect(tool.background == .transparent)
         #expect(tool.moderation == .low)
         #expect(tool.outputCompression == 80)
+        #expect(tool.partialImages == 3)
     }
 
     @Test

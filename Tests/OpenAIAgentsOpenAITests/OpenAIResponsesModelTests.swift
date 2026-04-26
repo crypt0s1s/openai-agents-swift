@@ -558,12 +558,19 @@ struct OpenAIResponsesModelTests {
             input: .text("Hello"),
             tools: [.imageGeneration(ImageGenerationTool(
                 model: "gpt-image-1",
+                action: .edit,
                 size: .portrait,
                 quality: .high,
+                inputFidelity: .high,
+                inputImageMask: ImageGenerationInputImageMask(
+                    fileID: "file_mask",
+                    imageURL: "https://example.com/mask.png"
+                ),
                 outputFormat: .webp,
                 background: .transparent,
                 moderation: .low,
-                outputCompression: 80
+                outputCompression: 80,
+                partialImages: 3
             ))]
         ))
 
@@ -572,12 +579,18 @@ struct OpenAIResponsesModelTests {
         let tool = try #require(tools.first)
         #expect(tool["type"] as? String == "image_generation")
         #expect(tool["model"] as? String == "gpt-image-1")
+        #expect(tool["action"] as? String == "edit")
         #expect(tool["size"] as? String == "1024x1536")
         #expect(tool["quality"] as? String == "high")
+        #expect(tool["input_fidelity"] as? String == "high")
+        let mask = try #require(tool["input_image_mask"] as? [String: Any])
+        #expect(mask["file_id"] as? String == "file_mask")
+        #expect(mask["image_url"] as? String == "https://example.com/mask.png")
         #expect(tool["output_format"] as? String == "webp")
         #expect(tool["background"] as? String == "transparent")
         #expect(tool["moderation"] as? String == "low")
         #expect(tool["output_compression"] as? Int == 80)
+        #expect(tool["partial_images"] as? Int == 3)
     }
 
     @Test

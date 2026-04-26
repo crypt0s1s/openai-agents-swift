@@ -209,12 +209,21 @@ public struct OpenAIResponsesModel: Model {
         case let .imageGeneration(tool):
             .imageGeneration(OpenAIResponseImageGenerationTool(
                 model: tool.model,
+                action: tool.action.map { OpenAIResponseImageGenerationAction(rawValue: $0.rawValue) },
                 size: tool.size.map { OpenAIResponseImageGenerationSize(rawValue: $0.rawValue) },
                 quality: tool.quality.map { OpenAIResponseImageGenerationQuality(rawValue: $0.rawValue) },
+                inputFidelity: tool.inputFidelity.map { OpenAIResponseImageGenerationInputFidelity(rawValue: $0.rawValue) },
+                inputImageMask: tool.inputImageMask.map { mask in
+                    OpenAIResponseImageGenerationInputImageMask(
+                        fileID: mask.fileID,
+                        imageURL: mask.imageURL
+                    )
+                },
                 outputFormat: tool.outputFormat.map { OpenAIResponseImageGenerationOutputFormat(rawValue: $0.rawValue) },
                 background: tool.background.map { OpenAIResponseImageGenerationBackground(rawValue: $0.rawValue) },
                 moderation: tool.moderation.map { OpenAIResponseImageGenerationModeration(rawValue: $0.rawValue) },
-                outputCompression: tool.outputCompression
+                outputCompression: tool.outputCompression,
+                partialImages: tool.partialImages
             ))
         case let .mcp(tool):
             .mcp(OpenAIResponseMCPTool(

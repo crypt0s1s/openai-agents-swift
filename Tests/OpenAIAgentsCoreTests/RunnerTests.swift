@@ -593,12 +593,19 @@ struct RunnerTests {
         ])
         let imageGeneration = ImageGenerationTool(
             model: "gpt-image-1",
+            action: .edit,
             size: .square,
             quality: .high,
+            inputFidelity: .high,
+            inputImageMask: ImageGenerationInputImageMask(
+                fileID: "file_mask",
+                imageURL: "https://example.com/mask.png"
+            ),
             outputFormat: .webp,
             background: .transparent,
             moderation: .low,
-            outputCompression: 80
+            outputCompression: 80,
+            partialImages: 3
         )
         let agent = TextAgent<Void>(
             name: "test",

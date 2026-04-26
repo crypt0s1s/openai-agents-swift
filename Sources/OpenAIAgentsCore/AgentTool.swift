@@ -243,30 +243,51 @@ public struct CodeInterpreterMemoryLimit: RawRepresentable, ExpressibleByStringL
 
 public struct ImageGenerationTool: Sendable, Equatable {
     public let model: String?
+    public let action: ImageGenerationAction?
     public let size: ImageGenerationSize?
     public let quality: ImageGenerationQuality?
+    public let inputFidelity: ImageGenerationInputFidelity?
+    public let inputImageMask: ImageGenerationInputImageMask?
     public let outputFormat: ImageGenerationOutputFormat?
     public let background: ImageGenerationBackground?
     public let moderation: ImageGenerationModeration?
     public let outputCompression: Int?
+    public let partialImages: Int?
 
     public init(
         model: String? = nil,
+        action: ImageGenerationAction? = nil,
         size: ImageGenerationSize? = nil,
         quality: ImageGenerationQuality? = nil,
+        inputFidelity: ImageGenerationInputFidelity? = nil,
+        inputImageMask: ImageGenerationInputImageMask? = nil,
         outputFormat: ImageGenerationOutputFormat? = nil,
         background: ImageGenerationBackground? = nil,
         moderation: ImageGenerationModeration? = nil,
-        outputCompression: Int? = nil
+        outputCompression: Int? = nil,
+        partialImages: Int? = nil
     ) {
         self.model = model
+        self.action = action
         self.size = size
         self.quality = quality
+        self.inputFidelity = inputFidelity
+        self.inputImageMask = inputImageMask
         self.outputFormat = outputFormat
         self.background = background
         self.moderation = moderation
         self.outputCompression = outputCompression
+        self.partialImages = partialImages
     }
+}
+
+public struct ImageGenerationAction: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let generate: Self = "generate"
+    public static let edit: Self = "edit"
+    public static let auto: Self = "auto"
 }
 
 public struct ImageGenerationSize: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
@@ -287,6 +308,24 @@ public struct ImageGenerationQuality: RawRepresentable, ExpressibleByStringLiter
     public static let low: Self = "low"
     public static let medium: Self = "medium"
     public static let high: Self = "high"
+}
+
+public struct ImageGenerationInputFidelity: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let high: Self = "high"
+    public static let low: Self = "low"
+}
+
+public struct ImageGenerationInputImageMask: Sendable, Equatable {
+    public let fileID: String?
+    public let imageURL: String?
+
+    public init(fileID: String? = nil, imageURL: String? = nil) {
+        self.fileID = fileID
+        self.imageURL = imageURL
+    }
 }
 
 public struct ImageGenerationOutputFormat: RawRepresentable, ExpressibleByStringLiteral, Sendable, Equatable, Hashable {
