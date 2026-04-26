@@ -181,6 +181,24 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func streamingRequestRejectsInvalidNoPromptToolChoiceBeforeSendingRequest() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueStream(chunks: [
+            OpenAIStreamChunk(data: Data(#"{"type":"response.completed","response":{"id":"resp_123","output_text":"Hello"}}"#.utf8)),
+        ])
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        await #expect(throws: AgentError.self) {
+            for try await _ in model.streamResponse(ModelRequest(
+                input: .text("Hello"),
+                modelSettings: ModelSettings(toolChoice: .function(name: "missing"))
+            )) {}
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test
     func topLevelOutputTextMapsToModelResponse() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(id: "resp_123", outputText: "Top level text"))
@@ -745,6 +763,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: [functionTool(name: "get_weather")],
             modelSettings: ModelSettings(
                 temperature: 0.4,
                 topP: 0.92,
@@ -788,6 +807,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: toolChoice == .required ? [functionTool(name: "lookup")] : [],
             modelSettings: ModelSettings(toolChoice: toolChoice)
         ))
 
@@ -804,6 +824,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: [functionTool(name: "lookup")],
             modelSettings: ModelSettings(toolChoice: .function(name: "lookup"))
         ))
 
@@ -818,7 +839,6 @@ struct OpenAIResponsesModelTests {
         (ModelToolChoice.hosted(.webSearch), "web_search"),
         (ModelToolChoice.hosted(.codeInterpreter), "code_interpreter"),
         (ModelToolChoice.hosted(.imageGeneration), "image_generation"),
-        (ModelToolChoice.hosted(HostedToolChoice(rawValue: "web_search_preview")), "web_search_preview"),
     ])
     func requestEncodesHostedToolChoices(toolChoice: ModelToolChoice, expected: String) async throws {
         let transport = FakeOpenAITransport()
@@ -828,6 +848,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: hostedTool(for: toolChoice),
             modelSettings: ModelSettings(toolChoice: toolChoice)
         ))
 
@@ -846,6 +867,7 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: [.mcp(MCPTool(serverLabel: "deepwiki", endpoint: .serverURL("https://mcp.example.com")))],
             modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "deepwiki"))
         ))
 
@@ -865,6 +887,11 @@ struct OpenAIResponsesModelTests {
 
         _ = try await model.getResponse(ModelRequest(
             input: .text("Hello"),
+            tools: [.mcp(MCPTool(
+                serverLabel: "deepwiki",
+                endpoint: .serverURL("https://mcp.example.com"),
+                allowedTools: .names(["other"])
+            ))],
             modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "deepwiki", name: "search"))
         ))
 
@@ -874,6 +901,52 @@ struct OpenAIResponsesModelTests {
         #expect(toolChoice["type"] as? String == "mcp")
         #expect(toolChoice["server_label"] as? String == "deepwiki")
         #expect(toolChoice["name"] as? String == "search")
+    }
+
+    @Test(arguments: [
+        ModelToolChoice.required,
+        ModelToolChoice.function(name: "missing"),
+        ModelToolChoice.hosted(.fileSearch),
+        ModelToolChoice.hosted(.webSearch),
+        ModelToolChoice.hosted(.codeInterpreter),
+        ModelToolChoice.hosted(.imageGeneration),
+        ModelToolChoice.hosted(HostedToolChoice(rawValue: "web_search_preview")),
+        ModelToolChoice.mcp(serverLabel: "missing", name: "search"),
+    ])
+    func requestRejectsInvalidNoPromptToolChoices(toolChoice: ModelToolChoice) async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        await #expect(throws: AgentError.self) {
+            _ = try await model.getResponse(ModelRequest(
+                input: .text("Hello"),
+                modelSettings: ModelSettings(toolChoice: toolChoice)
+            ))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test
+    func requestRejectsNoPromptMCPToolChoiceWithDifferentServerLabelButDoesNotValidateName() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        await #expect(throws: AgentError.self) {
+            _ = try await model.getResponse(ModelRequest(
+                input: .text("Hello"),
+                tools: [.mcp(MCPTool(
+                    serverLabel: "deepwiki",
+                    endpoint: .serverURL("https://mcp.example.com"),
+                    allowedTools: .names(["allowed"])
+                ))],
+                modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "other", name: "blocked"))
+            ))
+        }
+        #expect(transport.requests.isEmpty)
     }
 
     @Test
@@ -887,6 +960,40 @@ struct OpenAIResponsesModelTests {
             prompt: Prompt(id: "pmpt_123"),
             input: .text("Hello"),
             modelSettings: ModelSettings(toolChoice: .hosted(.fileSearch))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["tool_choice"] == nil)
+    }
+
+    @Test
+    func promptRequestOmitsFunctionToolChoiceWithoutLocalTools() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .function(name: "lookup"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["tool_choice"] == nil)
+    }
+
+    @Test
+    func promptRequestOmitsMCPToolChoiceWithoutLocalTools() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "deepwiki", name: "search"))
         ))
 
         let body = try requestObject(from: try #require(transport.requests.first))
@@ -1230,6 +1337,33 @@ struct OpenAIResponsesModelTests {
             headers: [:],
             body: Data(#"{"id":"\#(id)","status":"completed","output_text":"\#(outputText)"}"#.utf8)
         )
+    }
+
+    private func functionTool(name: String) -> ModelTool {
+        .function(
+            name: name,
+            description: "Looks up a value.",
+            parameters: [
+                "type": .string("object"),
+                "properties": .object([:]),
+            ],
+            strict: true
+        )
+    }
+
+    private func hostedTool(for toolChoice: ModelToolChoice) -> [ModelTool] {
+        switch toolChoice {
+        case .hosted(.fileSearch):
+            [.fileSearch(FileSearchTool(vectorStoreIDs: ["vs_123"]))]
+        case .hosted(.webSearch):
+            [.webSearch(WebSearchTool())]
+        case .hosted(.codeInterpreter):
+            [.codeInterpreter(CodeInterpreterTool())]
+        case .hosted(.imageGeneration):
+            [.imageGeneration(ImageGenerationTool())]
+        default:
+            []
+        }
     }
 
     private func requestObject(from request: OpenAIHTTPRequest) throws -> [String: Any] {

@@ -11,7 +11,7 @@ public struct OpenAIResponsesModel: Model {
     }
 
     public func getResponse(_ request: ModelRequest) async throws -> ModelResponse {
-        let response = try await client.responses.create(openAIRequest(from: request))
+        let response = try await client.responses.create(try openAIRequest(from: request))
 
         return modelResponse(from: response)
     }
@@ -22,7 +22,7 @@ public struct OpenAIResponsesModel: Model {
                 do {
                     var accumulator = OpenAIResponseStreamAccumulator()
                     var didYieldCompleted = false
-                    for try await event in client.responses.createStreaming(openAIRequest(from: request)) {
+                    for try await event in client.responses.createStreaming(try openAIRequest(from: request)) {
                         continuation.yield(.raw(type: event.type, data: event))
                         try accumulator.process(event)
 
@@ -50,8 +50,9 @@ public struct OpenAIResponsesModel: Model {
         }
     }
 
-    private func openAIRequest(from request: ModelRequest) -> OpenAIResponseCreateRequest {
+    private func openAIRequest(from request: ModelRequest) throws -> OpenAIResponseCreateRequest {
         let tools = request.tools.map(openAITool)
+        try validateToolChoice(request.modelSettings.toolChoice, prompt: request.prompt, tools: request.tools)
         return OpenAIResponseCreateRequest(
             model: request.prompt == nil ? model : nil,
             input: openAIInput(from: request.input),
@@ -307,6 +308,65 @@ public struct OpenAIResponsesModel: Model {
             return .hosted(type: OpenAIResponseHostedToolChoiceType(rawValue: choice.rawValue))
         case let .some(.mcp(serverLabel, name)):
             return .mcp(serverLabel: serverLabel, name: name)
+        }
+    }
+
+    private func validateToolChoice(
+        _ toolChoice: ModelToolChoice?,
+        prompt: Prompt?,
+        tools: [ModelTool]
+    ) throws {
+        guard prompt == nil else {
+            return
+        }
+
+        switch toolChoice {
+        case nil, .some(.auto), .some(.none):
+            return
+        case .some(.required):
+            guard !tools.isEmpty else {
+                throw AgentError.invalidRunConfiguration(
+                    message: "tool_choice required requires at least one outgoing tool."
+                )
+            }
+        case let .some(.function(name)):
+            guard tools.contains(where: { tool in
+                guard case let .function(toolName, _, _, _) = tool else {
+                    return false
+                }
+                return toolName == name
+            }) else {
+                throw AgentError.invalidRunConfiguration(
+                    message: "tool_choice function '\(name)' does not match any outgoing function tool."
+                )
+            }
+        case let .some(.hosted(choice)):
+            guard tools.contains(where: { tool in
+                switch (choice, tool) {
+                case (.fileSearch, .fileSearch),
+                     (.webSearch, .webSearch),
+                     (.codeInterpreter, .codeInterpreter),
+                     (.imageGeneration, .imageGeneration):
+                    true
+                default:
+                    false
+                }
+            }) else {
+                throw AgentError.invalidRunConfiguration(
+                    message: "tool_choice hosted '\(choice.rawValue)' does not match any outgoing hosted tool."
+                )
+            }
+        case let .some(.mcp(serverLabel, _)):
+            guard tools.contains(where: { tool in
+                guard case let .mcp(mcpTool) = tool else {
+                    return false
+                }
+                return mcpTool.serverLabel == serverLabel
+            }) else {
+                throw AgentError.invalidRunConfiguration(
+                    message: "tool_choice mcp server_label '\(serverLabel)' does not match any outgoing MCP tool."
+                )
+            }
         }
     }
 
