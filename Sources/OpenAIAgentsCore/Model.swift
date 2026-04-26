@@ -65,17 +65,20 @@ public struct ModelInputFile: Sendable, Equatable {
     public let fileURL: String?
     public let fileID: String?
     public let filename: String?
+    public let detail: ModelInputDetail?
 
     public init(
         fileData: String? = nil,
         fileURL: String? = nil,
         fileID: String? = nil,
-        filename: String? = nil
+        filename: String? = nil,
+        detail: ModelInputDetail? = nil
     ) {
         self.fileData = fileData
         self.fileURL = fileURL
         self.fileID = fileID
         self.filename = filename
+        self.detail = detail
     }
 }
 

@@ -67,6 +67,52 @@ struct OpenAIResponsesModelTests {
         #expect(prompt["version"] as? String == "1")
         #expect(prompt["variables"] as? [String: String] == ["city": "Sydney"])
         #expect(body["prompt_id"] == nil)
+        #expect(body["model"] == nil)
+    }
+
+    @Test
+    func requestMapsPromptVariablesToResponsesCreate() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(
+                id: "pmpt_123",
+                variables: [
+                    "city": .string("Sydney"),
+                    "summary": .inputText("Summarize this."),
+                    "image": .inputImage(ModelInputImage(
+                        imageURL: "https://example.com/image.png",
+                        detail: .high
+                    )),
+                    "file": .inputFile(ModelInputFile(
+                        fileID: "file_doc",
+                        filename: "file.pdf",
+                        detail: .low
+                    )),
+                ]
+            ),
+            input: .text("Hello")
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let prompt = try #require(body["prompt"] as? [String: Any])
+        let variables = try #require(prompt["variables"] as? [String: Any])
+        #expect(variables["city"] as? String == "Sydney")
+        let text = try #require(variables["summary"] as? [String: Any])
+        #expect(text["type"] as? String == "input_text")
+        #expect(text["text"] as? String == "Summarize this.")
+        let image = try #require(variables["image"] as? [String: Any])
+        #expect(image["type"] as? String == "input_image")
+        #expect(image["image_url"] as? String == "https://example.com/image.png")
+        #expect(image["detail"] as? String == "high")
+        let file = try #require(variables["file"] as? [String: Any])
+        #expect(file["type"] as? String == "input_file")
+        #expect(file["file_id"] as? String == "file_doc")
+        #expect(file["filename"] as? String == "file.pdf")
+        #expect(file["detail"] as? String == "low")
     }
 
     @Test
@@ -553,7 +599,8 @@ struct OpenAIResponsesModelTests {
                     fileData: "data:application/pdf;base64,abc",
                     fileURL: "https://example.com/file.pdf",
                     fileID: "file_doc",
-                    filename: "file.pdf"
+                    filename: "file.pdf",
+                    detail: .low
                 )),
             ]),
             .message(role: "assistant", content: "Existing text message."),
@@ -576,6 +623,7 @@ struct OpenAIResponsesModelTests {
         #expect(content[2]["file_url"] as? String == "https://example.com/file.pdf")
         #expect(content[2]["file_id"] as? String == "file_doc")
         #expect(content[2]["filename"] as? String == "file.pdf")
+        #expect(content[2]["detail"] as? String == "low")
         #expect(input[1]["role"] as? String == "assistant")
         #expect(input[1]["content"] as? String == "Existing text message.")
     }
@@ -718,6 +766,88 @@ struct OpenAIResponsesModelTests {
         let toolChoice = try #require(body["tool_choice"] as? [String: Any])
         #expect(toolChoice["type"] as? String == expected)
         #expect(toolChoice["name"] == nil)
+    }
+
+    @Test
+    func promptRequestOmitsHostedToolChoiceWithoutLocalTools() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .hosted(.fileSearch))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["tool_choice"] == nil)
+    }
+
+    @Test
+    func promptRequestPreservesRequiredToolChoice() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .required)
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        #expect(body["tool_choice"] as? String == "required")
+    }
+
+    @Test
+    func promptRequestPreservesHostedToolChoiceWithMatchingLocalTool() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            tools: [.fileSearch(FileSearchTool(vectorStoreIDs: ["vs_123"]))],
+            modelSettings: ModelSettings(toolChoice: .hosted(.fileSearch))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "file_search")
+    }
+
+    @Test
+    func promptRequestPreservesHostedToolChoiceWithNonMatchingLocalFunctionTool() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            tools: [
+                .function(
+                    name: "lookup",
+                    description: "Looks up a value.",
+                    parameters: [
+                        "type": .string("object"),
+                        "properties": .object([:]),
+                    ],
+                    strict: true
+                ),
+            ],
+            modelSettings: ModelSettings(toolChoice: .hosted(.fileSearch))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "file_search")
     }
 
     @Test

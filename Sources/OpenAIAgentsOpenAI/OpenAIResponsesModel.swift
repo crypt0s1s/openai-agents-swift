@@ -51,16 +51,21 @@ public struct OpenAIResponsesModel: Model {
     }
 
     private func openAIRequest(from request: ModelRequest) -> OpenAIResponseCreateRequest {
-        OpenAIResponseCreateRequest(
-            model: model,
+        let tools = request.tools.map(openAITool)
+        return OpenAIResponseCreateRequest(
+            model: request.prompt == nil ? model : nil,
             input: openAIInput(from: request.input),
             instructions: request.systemInstructions,
             prompt: openAIPrompt(from: request.prompt),
             previousResponseID: request.conversationID == nil ? request.previousResponseID : nil,
             conversation: request.conversationID,
-            tools: request.tools.map(openAITool),
+            tools: tools,
             include: request.include.map(openAIInclude),
-            toolChoice: openAIToolChoice(from: request.modelSettings.toolChoice),
+            toolChoice: openAIToolChoice(
+                from: request.modelSettings.toolChoice,
+                prompt: request.prompt,
+                tools: request.tools
+            ),
             text: openAITextConfig(from: request.outputFormat),
             maxOutputTokens: request.modelSettings.maxTokens,
             parallelToolCalls: request.modelSettings.parallelToolCalls,
@@ -80,7 +85,17 @@ public struct OpenAIResponsesModel: Model {
             variables: prompt.variables.mapValues { variable in
                 switch variable {
                 case let .string(value):
-                    value
+                    .string(value)
+                case let .inputText(text):
+                    .inputText(text)
+                case let .inputImage(image):
+                    .inputImage(OpenAIResponseInputImageContent(
+                        imageURL: image.imageURL,
+                        fileID: image.fileID,
+                        detail: image.detail?.rawValue
+                    ))
+                case let .inputFile(file):
+                    .inputFile(openAIInputFileContent(from: file))
                 }
             }
         )
@@ -133,13 +148,18 @@ public struct OpenAIResponsesModel: Model {
                 detail: image.detail?.rawValue
             ))
         case let .file(file):
-            .inputFile(OpenAIResponseInputFileContent(
-                fileID: file.fileID,
-                fileData: file.fileData,
-                fileURL: file.fileURL,
-                filename: file.filename
-            ))
+            .inputFile(openAIInputFileContent(from: file))
         }
+    }
+
+    private func openAIInputFileContent(from file: ModelInputFile) -> OpenAIResponseInputFileContent {
+        OpenAIResponseInputFileContent(
+            fileID: file.fileID,
+            fileData: file.fileData,
+            fileURL: file.fileURL,
+            filename: file.filename,
+            detail: file.detail?.rawValue
+        )
     }
 
     private func openAITool(from tool: ModelTool) -> OpenAIResponseTool {
@@ -261,20 +281,37 @@ public struct OpenAIResponsesModel: Model {
         }
     }
 
-    private func openAIToolChoice(from toolChoice: ModelToolChoice?) -> OpenAIResponseToolChoice? {
+    private func openAIToolChoice(
+        from toolChoice: ModelToolChoice?,
+        prompt: Prompt?,
+        tools: [ModelTool]
+    ) -> OpenAIResponseToolChoice? {
+        if prompt != nil, shouldOmitPromptOwnedToolChoice(toolChoice, tools: tools) {
+            return nil
+        }
+
         switch toolChoice {
         case nil:
-            nil
+            return nil
         case .some(.auto):
-            .auto
+            return .auto
         case .some(.none):
-            OpenAIResponseToolChoice.none
+            return OpenAIResponseToolChoice.none
         case .some(.required):
-            .required
+            return .required
         case let .some(.function(name)):
-            .function(name: name)
+            return .function(name: name)
         case let .some(.hosted(choice)):
-            .hosted(type: OpenAIResponseHostedToolChoiceType(rawValue: choice.rawValue))
+            return .hosted(type: OpenAIResponseHostedToolChoiceType(rawValue: choice.rawValue))
+        }
+    }
+
+    private func shouldOmitPromptOwnedToolChoice(_ toolChoice: ModelToolChoice?, tools: [ModelTool]) -> Bool {
+        switch toolChoice {
+        case nil, .some(.auto), .some(.none), .some(.required):
+            false
+        case .function, .hosted:
+            tools.isEmpty
         }
     }
 

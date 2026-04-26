@@ -16,4 +16,7 @@ public struct Prompt: Sendable, Equatable {
 
 public enum PromptVariable: Sendable, Equatable {
     case string(String)
+    case inputText(String)
+    case inputImage(ModelInputImage)
+    case inputFile(ModelInputFile)
 }
