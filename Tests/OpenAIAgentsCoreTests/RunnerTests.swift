@@ -673,10 +673,13 @@ struct RunnerTests {
     @Test
     func runnerSurfacesHostedToolCallItemsBeforeMessageOutput() async throws {
         let hostedCall = HostedToolCall(
-            id: "ig_123",
-            type: "image_generation_call",
+            id: "mcp_123",
+            type: "mcp_call",
             status: "completed",
-            result: "base64-result"
+            serverLabel: "deepwiki",
+            name: "search",
+            arguments: #"{"query":"agents"}"#,
+            output: "metadata"
         )
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done", hostedToolCalls: [hostedCall]),

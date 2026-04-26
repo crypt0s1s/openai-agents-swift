@@ -303,6 +303,8 @@ public struct OpenAIResponsesModel: Model {
             return .function(name: name)
         case let .some(.hosted(choice)):
             return .hosted(type: OpenAIResponseHostedToolChoiceType(rawValue: choice.rawValue))
+        case let .some(.mcp(serverLabel, name)):
+            return .mcp(serverLabel: serverLabel, name: name)
         }
     }
 
@@ -310,7 +312,7 @@ public struct OpenAIResponsesModel: Model {
         switch toolChoice {
         case nil, .some(.auto), .some(.none), .some(.required):
             false
-        case .function, .hosted:
+        case .function, .hosted, .mcp:
             tools.isEmpty
         }
     }
@@ -373,6 +375,11 @@ public struct OpenAIResponsesModel: Model {
                     id: item.id,
                     type: item.type,
                     status: item.status,
+                    serverLabel: item.serverLabel,
+                    approvalRequestID: item.approvalRequestID,
+                    error: item.error,
+                    name: item.name,
+                    arguments: item.arguments,
                     result: item.result,
                     output: item.output
                 )

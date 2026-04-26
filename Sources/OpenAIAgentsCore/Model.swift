@@ -123,6 +123,11 @@ public struct HostedToolCall: Sendable, Equatable {
     public let id: String?
     public let type: String?
     public let status: String?
+    public let serverLabel: String?
+    public let approvalRequestID: String?
+    public let error: String?
+    public let name: String?
+    public let arguments: String?
     public let result: String?
     public let output: String?
 
@@ -130,12 +135,22 @@ public struct HostedToolCall: Sendable, Equatable {
         id: String? = nil,
         type: String? = nil,
         status: String? = nil,
+        serverLabel: String? = nil,
+        approvalRequestID: String? = nil,
+        error: String? = nil,
+        name: String? = nil,
+        arguments: String? = nil,
         result: String? = nil,
         output: String? = nil
     ) {
         self.id = id
         self.type = type
         self.status = status
+        self.serverLabel = serverLabel
+        self.approvalRequestID = approvalRequestID
+        self.error = error
+        self.name = name
+        self.arguments = arguments
         self.result = result
         self.output = output
     }

@@ -61,4 +61,5 @@ public enum ModelToolChoice: Sendable, Equatable {
     case required
     case function(name: String)
     case hosted(HostedToolChoice)
+    case mcp(serverLabel: String, name: String? = nil)
 }

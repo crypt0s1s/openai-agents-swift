@@ -769,6 +769,45 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesMCPToolChoiceWithServerLabelOnly() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "deepwiki"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice.keys.sorted() == ["server_label", "type"])
+        #expect(toolChoice["type"] as? String == "mcp")
+        #expect(toolChoice["server_label"] as? String == "deepwiki")
+    }
+
+    @Test
+    func requestEncodesMCPToolChoiceWithServerLabelAndName() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "deepwiki", name: "search"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice.keys.sorted() == ["name", "server_label", "type"])
+        #expect(toolChoice["type"] as? String == "mcp")
+        #expect(toolChoice["server_label"] as? String == "deepwiki")
+        #expect(toolChoice["name"] as? String == "search")
+    }
+
+    @Test
     func promptRequestOmitsHostedToolChoiceWithoutLocalTools() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))
@@ -993,7 +1032,11 @@ struct OpenAIResponsesModelTests {
                   "id": "mcp_123",
                   "type": "mcp_call",
                   "status": "completed",
-                  "output": "metadata"
+                  "server_label": "deepwiki",
+                  "name": "search",
+                  "arguments": "{\\"query\\":\\"agents\\"}",
+                  "output": "metadata",
+                  "error": "tool failed"
                 },
                 {
                   "type": "message",
@@ -1018,7 +1061,95 @@ struct OpenAIResponsesModelTests {
                     id: "mcp_123",
                     type: "mcp_call",
                     status: "completed",
+                    serverLabel: "deepwiki",
+                    error: "tool failed",
+                    name: "search",
+                    arguments: #"{"query":"agents"}"#,
                     output: "metadata"
+                ),
+            ]
+        ))
+    }
+
+    @Test
+    func responseOutputMCPListToolsMapsToHostedToolCalls() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_mcp_list",
+              "output": [
+                {
+                  "id": "mcp_list_123",
+                  "type": "mcp_list_tools",
+                  "status": "completed",
+                  "server_label": "deepwiki",
+                  "output": "tools"
+                }
+              ]
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        #expect(response == ModelResponse(
+            responseID: "resp_mcp_list",
+            hostedToolCalls: [
+                HostedToolCall(
+                    id: "mcp_list_123",
+                    type: "mcp_list_tools",
+                    status: "completed",
+                    serverLabel: "deepwiki",
+                    output: "tools"
+                ),
+            ]
+        ))
+    }
+
+    @Test
+    func responseOutputMCPApprovalRequestMapsToHostedToolCalls() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(OpenAIHTTPResponse(
+            statusCode: 200,
+            headers: [:],
+            body: Data("""
+            {
+              "id": "resp_mcp_approval",
+              "output": [
+                {
+                  "id": "mcp_approval_123",
+                  "type": "mcp_approval_request",
+                  "status": "in_progress",
+                  "approval_request_id": "approval_123",
+                  "server_label": "deepwiki",
+                  "name": "write_file",
+                  "arguments": "{\\"path\\":\\"README.md\\"}"
+                }
+              ]
+            }
+            """.utf8)
+        ))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        let response = try await model.getResponse(ModelRequest(input: .text("Hello")))
+
+        #expect(response == ModelResponse(
+            responseID: "resp_mcp_approval",
+            hostedToolCalls: [
+                HostedToolCall(
+                    id: "mcp_approval_123",
+                    type: "mcp_approval_request",
+                    status: "in_progress",
+                    serverLabel: "deepwiki",
+                    approvalRequestID: "approval_123",
+                    name: "write_file",
+                    arguments: #"{"path":"README.md"}"#
                 ),
             ]
         ))

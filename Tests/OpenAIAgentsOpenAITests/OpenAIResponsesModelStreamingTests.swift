@@ -78,7 +78,7 @@ struct OpenAIResponsesModelStreamingTests {
     func streamResponseCompletedMCPCallMapsToHostedToolCalls() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueStream(chunks: [
-            streamChunk(#"{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"mcp_123","type":"mcp_call","status":"completed","output":"metadata"}]}}"#),
+            streamChunk(#"{"type":"response.completed","response":{"id":"resp_1","output":[{"id":"mcp_123","type":"mcp_call","status":"completed","server_label":"deepwiki","name":"search","arguments":"{\"query\":\"agents\"}","output":"metadata"}]}}"#),
         ])
         let client = OpenAIClient(apiKey: "test-key", transport: transport)
         let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
@@ -93,6 +93,9 @@ struct OpenAIResponsesModelStreamingTests {
                         id: "mcp_123",
                         type: "mcp_call",
                         status: "completed",
+                        serverLabel: "deepwiki",
+                        name: "search",
+                        arguments: #"{"query":"agents"}"#,
                         output: "metadata"
                     ),
                 ]
