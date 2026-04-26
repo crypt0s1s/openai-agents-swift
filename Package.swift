@@ -68,5 +68,12 @@ let package = Package(
                 .product(name: "OpenAITesting", package: "openai-swift"),
             ]
         ),
+        .testTarget(
+            name: "OpenAIAgentsExamplesTests",
+            dependencies: [
+                "OpenAIAgents",
+                "OpenAIAgentsTesting",
+            ]
+        ),
     ]
 )
