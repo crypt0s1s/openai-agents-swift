@@ -950,7 +950,7 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
-    func promptRequestOmitsHostedToolChoiceWithoutLocalTools() async throws {
+    func promptRequestPreservesHostedToolChoiceWithoutLocalToolsByDefault() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))
         let client = OpenAIClient(apiKey: "test-key", transport: transport)
@@ -963,11 +963,13 @@ struct OpenAIResponsesModelTests {
         ))
 
         let body = try requestObject(from: try #require(transport.requests.first))
-        #expect(body["tool_choice"] == nil)
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "file_search")
+        #expect(body["tools"] == nil)
     }
 
     @Test
-    func promptRequestOmitsFunctionToolChoiceWithoutLocalTools() async throws {
+    func promptRequestPreservesFunctionToolChoiceWithoutLocalToolsByDefault() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))
         let client = OpenAIClient(apiKey: "test-key", transport: transport)
@@ -980,11 +982,14 @@ struct OpenAIResponsesModelTests {
         ))
 
         let body = try requestObject(from: try #require(transport.requests.first))
-        #expect(body["tool_choice"] == nil)
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "function")
+        #expect(toolChoice["name"] as? String == "lookup")
+        #expect(body["tools"] == nil)
     }
 
     @Test
-    func promptRequestOmitsMCPToolChoiceWithoutLocalTools() async throws {
+    func promptRequestPreservesMCPToolChoiceWithoutLocalToolsByDefault() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Done"))
         let client = OpenAIClient(apiKey: "test-key", transport: transport)
@@ -997,7 +1002,11 @@ struct OpenAIResponsesModelTests {
         ))
 
         let body = try requestObject(from: try #require(transport.requests.first))
-        #expect(body["tool_choice"] == nil)
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "mcp")
+        #expect(toolChoice["server_label"] as? String == "deepwiki")
+        #expect(toolChoice["name"] as? String == "search")
+        #expect(body["tools"] == nil)
     }
 
     @Test
@@ -1063,6 +1072,164 @@ struct OpenAIResponsesModelTests {
         let body = try requestObject(from: try #require(transport.requests.first))
         let toolChoice = try #require(body["tool_choice"] as? [String: Any])
         #expect(toolChoice["type"] as? String == "file_search")
+    }
+
+    @Test
+    func promptRequestPreservesNonMatchingFunctionToolChoiceWithLocalToolsByDefault() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            tools: [functionTool(name: "local_lookup")],
+            modelSettings: ModelSettings(toolChoice: .function(name: "prompt_lookup"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "function")
+        #expect(toolChoice["name"] as? String == "prompt_lookup")
+    }
+
+    @Test
+    func promptRequestPreservesNonMatchingMCPToolChoiceWithLocalToolsByDefault() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            tools: [.mcp(MCPTool(serverLabel: "local", endpoint: .serverURL("https://mcp.example.com")))],
+            modelSettings: ModelSettings(toolChoice: .mcp(serverLabel: "prompt", name: "search"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "mcp")
+        #expect(toolChoice["server_label"] as? String == "prompt")
+        #expect(toolChoice["name"] as? String == "search")
+    }
+
+    @Test
+    func promptOverrideWithoutLocalToolsSendsEmptyTools() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            promptToolPolicy: .overridePromptTools
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [Any])
+        #expect(tools.isEmpty)
+    }
+
+    @Test(arguments: [
+        ModelToolChoice.required,
+        ModelToolChoice.function(name: "lookup"),
+        ModelToolChoice.hosted(.fileSearch),
+        ModelToolChoice.hosted(.webSearch),
+        ModelToolChoice.hosted(.codeInterpreter),
+        ModelToolChoice.hosted(.imageGeneration),
+        ModelToolChoice.mcp(serverLabel: "deepwiki", name: "search"),
+    ])
+    func promptOverrideWithoutLocalToolsRejectsToolOwnedChoices(toolChoice: ModelToolChoice) async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        await #expect(throws: AgentError.self) {
+            _ = try await model.getResponse(ModelRequest(
+                prompt: Prompt(id: "pmpt_123"),
+                input: .text("Hello"),
+                promptToolPolicy: .overridePromptTools,
+                modelSettings: ModelSettings(toolChoice: toolChoice)
+            ))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test(arguments: [
+        nil,
+        ModelToolChoice.auto,
+        ModelToolChoice.none,
+    ])
+    func promptOverrideWithoutLocalToolsAllowsNilAutoAndNone(toolChoice: ModelToolChoice?) async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            promptToolPolicy: .overridePromptTools,
+            modelSettings: ModelSettings(toolChoice: toolChoice)
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [Any])
+        #expect(tools.isEmpty)
+        switch toolChoice {
+        case nil:
+            #expect(body["tool_choice"] == nil)
+        case .some(.auto):
+            #expect(body["tool_choice"] as? String == "auto")
+        case .some(.none):
+            #expect(body["tool_choice"] as? String == "none")
+        default:
+            Issue.record("Unexpected tool choice")
+        }
+    }
+
+    @Test
+    func promptOverrideWithLocalToolsRejectsNonMatchingFunctionToolChoice() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        await #expect(throws: AgentError.self) {
+            _ = try await model.getResponse(ModelRequest(
+                prompt: Prompt(id: "pmpt_123"),
+                input: .text("Hello"),
+                tools: [functionTool(name: "local_lookup")],
+                promptToolPolicy: .overridePromptTools,
+                modelSettings: ModelSettings(toolChoice: .function(name: "prompt_lookup"))
+            ))
+        }
+        #expect(transport.requests.isEmpty)
+    }
+
+    @Test
+    func promptOverrideWithLocalToolsAcceptsMatchingFunctionToolChoice() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            prompt: Prompt(id: "pmpt_123"),
+            input: .text("Hello"),
+            tools: [functionTool(name: "local_lookup")],
+            promptToolPolicy: .overridePromptTools,
+            modelSettings: ModelSettings(toolChoice: .function(name: "local_lookup"))
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let toolChoice = try #require(body["tool_choice"] as? [String: Any])
+        #expect(toolChoice["type"] as? String == "function")
+        #expect(toolChoice["name"] as? String == "local_lookup")
     }
 
     @Test

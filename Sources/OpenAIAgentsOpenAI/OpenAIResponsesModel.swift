@@ -52,7 +52,12 @@ public struct OpenAIResponsesModel: Model {
 
     private func openAIRequest(from request: ModelRequest) throws -> OpenAIResponseCreateRequest {
         let tools = request.tools.map(openAITool)
-        try validateToolChoice(request.modelSettings.toolChoice, prompt: request.prompt, tools: request.tools)
+        try validateToolChoice(
+            request.modelSettings.toolChoice,
+            prompt: request.prompt,
+            tools: request.tools,
+            promptToolPolicy: request.promptToolPolicy
+        )
         return OpenAIResponseCreateRequest(
             model: request.prompt == nil ? model : nil,
             input: openAIInput(from: request.input),
@@ -61,10 +66,12 @@ public struct OpenAIResponsesModel: Model {
             previousResponseID: request.conversationID == nil ? request.previousResponseID : nil,
             conversation: request.conversationID,
             tools: tools,
+            includeEmptyTools: request.prompt != nil
+                && request.promptToolPolicy == .overridePromptTools
+                && request.tools.isEmpty,
             include: request.include.map(openAIInclude),
             toolChoice: openAIToolChoice(
                 from: request.modelSettings.toolChoice,
-                prompt: request.prompt,
                 tools: request.tools
             ),
             text: openAITextConfig(from: request.outputFormat),
@@ -286,13 +293,8 @@ public struct OpenAIResponsesModel: Model {
 
     private func openAIToolChoice(
         from toolChoice: ModelToolChoice?,
-        prompt: Prompt?,
         tools: [ModelTool]
     ) -> OpenAIResponseToolChoice? {
-        if prompt != nil, shouldOmitPromptOwnedToolChoice(toolChoice, tools: tools) {
-            return nil
-        }
-
         switch toolChoice {
         case nil:
             return nil
@@ -314,9 +316,10 @@ public struct OpenAIResponsesModel: Model {
     private func validateToolChoice(
         _ toolChoice: ModelToolChoice?,
         prompt: Prompt?,
-        tools: [ModelTool]
+        tools: [ModelTool],
+        promptToolPolicy: PromptToolPolicy
     ) throws {
-        guard prompt == nil else {
+        guard prompt == nil || promptToolPolicy == .overridePromptTools else {
             return
         }
 
@@ -367,15 +370,6 @@ public struct OpenAIResponsesModel: Model {
                     message: "tool_choice mcp server_label '\(serverLabel)' does not match any outgoing MCP tool."
                 )
             }
-        }
-    }
-
-    private func shouldOmitPromptOwnedToolChoice(_ toolChoice: ModelToolChoice?, tools: [ModelTool]) -> Bool {
-        switch toolChoice {
-        case nil, .some(.auto), .some(.none), .some(.required):
-            false
-        case .function, .hosted, .mcp:
-            tools.isEmpty
         }
     }
 

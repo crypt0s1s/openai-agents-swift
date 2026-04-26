@@ -180,6 +180,11 @@ public struct ModelOutputFormat: Sendable, Equatable {
     }
 }
 
+public enum PromptToolPolicy: Sendable, Equatable {
+    case allowPromptSuppliedTools
+    case overridePromptTools
+}
+
 public struct ModelRequest: Sendable, Equatable {
     public let systemInstructions: String?
     public let prompt: Prompt?
@@ -187,6 +192,7 @@ public struct ModelRequest: Sendable, Equatable {
     public let previousResponseID: String?
     public let conversationID: String?
     public let tools: [ModelTool]
+    public let promptToolPolicy: PromptToolPolicy
     public let include: [ModelRequestInclude]
     public let outputFormat: ModelOutputFormat?
     public let modelSettings: ModelSettings
@@ -198,6 +204,7 @@ public struct ModelRequest: Sendable, Equatable {
         previousResponseID: String? = nil,
         conversationID: String? = nil,
         tools: [ModelTool] = [],
+        promptToolPolicy: PromptToolPolicy = .allowPromptSuppliedTools,
         include: [ModelRequestInclude] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
@@ -208,6 +215,7 @@ public struct ModelRequest: Sendable, Equatable {
         self.previousResponseID = previousResponseID
         self.conversationID = conversationID
         self.tools = tools
+        self.promptToolPolicy = promptToolPolicy
         self.include = include
         self.outputFormat = outputFormat
         self.modelSettings = modelSettings
@@ -220,6 +228,7 @@ public struct ModelRequest: Sendable, Equatable {
         previousResponseID: String? = nil,
         conversationID: String? = nil,
         tools: [ModelTool] = [],
+        promptToolPolicy: PromptToolPolicy = .allowPromptSuppliedTools,
         include: [ModelRequestInclude] = [],
         outputFormat: ModelOutputFormat? = nil,
         modelSettings: ModelSettings = ModelSettings()
@@ -231,6 +240,7 @@ public struct ModelRequest: Sendable, Equatable {
             previousResponseID: previousResponseID,
             conversationID: conversationID,
             tools: tools,
+            promptToolPolicy: promptToolPolicy,
             include: include,
             outputFormat: outputFormat,
             modelSettings: modelSettings
