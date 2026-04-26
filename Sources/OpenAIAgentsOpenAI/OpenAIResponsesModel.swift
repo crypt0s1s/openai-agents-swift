@@ -74,12 +74,19 @@ public struct OpenAIResponsesModel: Model {
                 from: request.modelSettings.toolChoice,
                 tools: request.tools
             ),
-            text: openAITextConfig(from: request.outputFormat),
+            text: openAITextConfig(
+                from: request.outputFormat,
+                verbosity: request.modelSettings.verbosity
+            ),
             maxOutputTokens: request.modelSettings.maxTokens,
             parallelToolCalls: request.modelSettings.parallelToolCalls,
+            maxToolCalls: request.modelSettings.maxToolCalls,
             temperature: request.modelSettings.temperature,
             topP: request.modelSettings.topP,
-            store: request.modelSettings.store
+            store: request.modelSettings.store,
+            truncation: request.modelSettings.truncation.map { OpenAIResponseTruncation(rawValue: $0.rawValue) },
+            reasoning: openAIReasoning(from: request.modelSettings.reasoning),
+            metadata: request.modelSettings.metadata
         )
     }
 
@@ -388,17 +395,34 @@ public struct OpenAIResponsesModel: Model {
         }
     }
 
-    private func openAITextConfig(from outputFormat: ModelOutputFormat?) -> OpenAIResponseTextConfig? {
-        guard let outputFormat else {
+    private func openAITextConfig(
+        from outputFormat: ModelOutputFormat?,
+        verbosity: ModelTextVerbosity?
+    ) -> OpenAIResponseTextConfig? {
+        guard outputFormat != nil || verbosity != nil else {
             return nil
         }
 
-        return OpenAIResponseTextConfig(format: .jsonSchema(
-            name: outputFormat.name,
-            schema: openAIJSONSchema(from: outputFormat.schema),
-            description: outputFormat.description,
-            strict: outputFormat.strict
-        ))
+        return OpenAIResponseTextConfig(
+            format: outputFormat.map { outputFormat in
+                .jsonSchema(
+                    name: outputFormat.name,
+                    schema: openAIJSONSchema(from: outputFormat.schema),
+                    description: outputFormat.description,
+                    strict: outputFormat.strict
+                )
+            },
+            verbosity: verbosity.map { OpenAIResponseTextVerbosity(rawValue: $0.rawValue) }
+        )
+    }
+
+    private func openAIReasoning(from reasoning: ModelReasoning?) -> OpenAIResponseReasoning? {
+        reasoning.map { reasoning in
+            OpenAIResponseReasoning(
+                effort: reasoning.effort.map { OpenAIResponseReasoningEffort(rawValue: $0.rawValue) },
+                summary: reasoning.summary.map { OpenAIResponseReasoningSummary(rawValue: $0.rawValue) }
+            )
+        }
     }
 
     private func openAIJSONSchema(from schema: JSONSchema) -> OpenAIJSONSchema {

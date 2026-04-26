@@ -817,7 +817,12 @@ struct RunnerTests {
             maxTokens: 128,
             parallelToolCalls: true,
             toolChoice: .function(name: "get_weather"),
-            store: false
+            store: false,
+            truncation: .auto,
+            reasoning: ModelReasoning(effort: .minimal, summary: .concise),
+            verbosity: .low,
+            metadata: ["agent": "test"],
+            maxToolCalls: 4
         )
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
@@ -853,12 +858,22 @@ struct RunnerTests {
             maxTokens: 128,
             parallelToolCalls: false,
             toolChoice: .auto,
-            store: true
+            store: true,
+            truncation: .disabled,
+            reasoning: ModelReasoning(effort: .low, summary: .auto),
+            verbosity: .medium,
+            metadata: ["agent": "base"],
+            maxToolCalls: 2
         )
         let runSettings = ModelSettings(
             temperature: 0.7,
             maxTokens: 256,
-            toolChoice: .required
+            toolChoice: .required,
+            truncation: .auto,
+            reasoning: ModelReasoning(effort: .high, summary: .detailed),
+            verbosity: .high,
+            metadata: ["run": "override"],
+            maxToolCalls: 5
         )
         let model = FakeModel(responses: [
             ModelResponse(responseID: "resp_123", outputText: "Done"),
@@ -875,7 +890,12 @@ struct RunnerTests {
             maxTokens: 256,
             parallelToolCalls: false,
             toolChoice: .required,
-            store: true
+            store: true,
+            truncation: .auto,
+            reasoning: ModelReasoning(effort: .high, summary: .detailed),
+            verbosity: .high,
+            metadata: ["run": "override"],
+            maxToolCalls: 5
         ))
     }
 

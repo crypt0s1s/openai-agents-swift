@@ -836,7 +836,12 @@ struct OpenAIResponsesModelTests {
                 maxTokens: 512,
                 parallelToolCalls: true,
                 toolChoice: .function(name: "get_weather"),
-                store: false
+                store: false,
+                truncation: .auto,
+                reasoning: ModelReasoning(effort: .low, summary: .detailed),
+                verbosity: .high,
+                metadata: ["request_id": "req_123"],
+                maxToolCalls: 3
             )
         ))
         _ = try await model.getResponse(ModelRequest(input: .text("Hello")))
@@ -846,7 +851,16 @@ struct OpenAIResponsesModelTests {
         #expect(configuredBody["top_p"] as? Double == 0.92)
         #expect(configuredBody["max_output_tokens"] as? Int == 512)
         #expect(configuredBody["parallel_tool_calls"] as? Bool == true)
+        #expect(configuredBody["max_tool_calls"] as? Int == 3)
         #expect(configuredBody["store"] as? Bool == false)
+        #expect(configuredBody["truncation"] as? String == "auto")
+        let reasoning = try #require(configuredBody["reasoning"] as? [String: Any])
+        #expect(reasoning["effort"] as? String == "low")
+        #expect(reasoning["summary"] as? String == "detailed")
+        let text = try #require(configuredBody["text"] as? [String: Any])
+        #expect(text["verbosity"] as? String == "high")
+        #expect(text["format"] == nil)
+        #expect(configuredBody["metadata"] as? [String: String] == ["request_id": "req_123"])
         let toolChoice = try #require(configuredBody["tool_choice"] as? [String: Any])
         #expect(toolChoice["type"] as? String == "function")
         #expect(toolChoice["name"] as? String == "get_weather")
@@ -856,8 +870,42 @@ struct OpenAIResponsesModelTests {
         #expect(defaultBody["top_p"] == nil)
         #expect(defaultBody["max_output_tokens"] == nil)
         #expect(defaultBody["parallel_tool_calls"] == nil)
+        #expect(defaultBody["max_tool_calls"] == nil)
         #expect(defaultBody["tool_choice"] == nil)
         #expect(defaultBody["store"] == nil)
+        #expect(defaultBody["truncation"] == nil)
+        #expect(defaultBody["reasoning"] == nil)
+        #expect(defaultBody["text"] == nil)
+        #expect(defaultBody["metadata"] == nil)
+    }
+
+    @Test
+    func requestEncodesOutputFormatAndVerbosityInSingleTextConfig() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Done"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            outputFormat: ModelOutputFormat(
+                name: "Answer",
+                schema: [
+                    "type": .string("object"),
+                    "properties": .object([
+                        "answer": .object(["type": .string("string")]),
+                    ]),
+                ]
+            ),
+            modelSettings: ModelSettings(verbosity: .low)
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let text = try #require(body["text"] as? [String: Any])
+        #expect(text["verbosity"] as? String == "low")
+        let format = try #require(text["format"] as? [String: Any])
+        #expect(format["type"] as? String == "json_schema")
+        #expect(format["name"] as? String == "Answer")
     }
 
     @Test(arguments: [
