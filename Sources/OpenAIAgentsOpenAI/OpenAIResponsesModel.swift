@@ -142,6 +142,12 @@ public struct OpenAIResponsesModel: Model {
                 callID: callID,
                 output: output
             ))
+        case let .mcpApprovalResponse(approvalRequestID, approve, reason):
+            .mcpApprovalResponse(OpenAIResponseMCPApprovalResponseInputItem(
+                approvalRequestID: approvalRequestID,
+                approve: approve,
+                reason: reason
+            ))
         }
     }
 

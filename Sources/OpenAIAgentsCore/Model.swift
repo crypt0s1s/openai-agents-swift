@@ -40,6 +40,7 @@ public enum ModelInputItem: Sendable, Equatable {
     case contentMessage(role: String, content: [ModelInputContent])
     case functionCall(callID: String, name: String, arguments: String)
     case functionCallOutput(callID: String, output: String)
+    case mcpApprovalResponse(approvalRequestID: String, approve: Bool, reason: String? = nil)
 }
 
 public enum ModelInputContent: Sendable, Equatable {
