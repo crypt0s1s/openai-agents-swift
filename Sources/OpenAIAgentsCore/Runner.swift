@@ -1753,8 +1753,15 @@ public actor Runner {
             .toolCalled
         case .toolCallOutput:
             .toolOutput
-        case .hostedToolCall:
-            .toolCalled
+        case let .hostedToolCall(item):
+            switch item.toolCall.type {
+            case "mcp_approval_request":
+                .mcpApprovalRequested
+            case "mcp_list_tools":
+                .mcpListTools
+            default:
+                .toolCalled
+            }
         case .handoffCall:
             .handoffRequested
         case .handoffOutput:

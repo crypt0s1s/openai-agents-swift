@@ -8,6 +8,8 @@ public enum RunItemStreamEventName: Sendable, Equatable {
     case messageOutputCreated
     case toolCalled
     case toolOutput
+    case mcpApprovalRequested
+    case mcpListTools
     case handoffRequested
     case handoffOccurred
 }

@@ -288,6 +288,103 @@ struct RunnerStreamTests {
     }
 
     @Test
+    func streamedRunEmitsMCPListToolsEventNameFromCompletedResponse() async throws {
+        let hostedCall = HostedToolCall(
+            id: "mcp_list_123",
+            type: "mcp_list_tools",
+            status: "completed",
+            serverLabel: "docs"
+        )
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done", hostedToolCalls: [hostedCall])),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(agent, input: "List tools", context: ())
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.mcpListTools, .messageOutputCreated])
+        let runItems = events.compactMap { event -> RunItem? in
+            guard case let .runItemStreamEvent(runItemEvent) = event else {
+                return nil
+            }
+            return runItemEvent.item
+        }
+        #expect(runItems.first == .hostedToolCall(HostedToolCallItem(
+            agent: RunItemAgent(name: "test"),
+            toolCall: hostedCall,
+            responseID: "resp_1"
+        )))
+    }
+
+    @Test
+    func streamedRunEmitsMCPApprovalRequestedEventNameFromCompletedResponse() async throws {
+        let hostedCall = HostedToolCall(
+            id: "mcp_approval_123",
+            type: "mcp_approval_request",
+            status: "pending",
+            serverLabel: "docs",
+            approvalRequestID: "approval_123",
+            name: "search",
+            arguments: #"{"query":"agents"}"#
+        )
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done", hostedToolCalls: [hostedCall])),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(agent, input: "Search docs", context: ())
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.mcpApprovalRequested, .messageOutputCreated])
+        let hostedToolCallItems = events.compactMap { event -> HostedToolCallItem? in
+            guard
+                case let .runItemStreamEvent(runItemEvent) = event,
+                case let .hostedToolCall(item) = runItemEvent.item
+            else {
+                return nil
+            }
+            return item
+        }
+        #expect(hostedToolCallItems == [
+            HostedToolCallItem(
+                agent: RunItemAgent(name: "test"),
+                toolCall: hostedCall,
+                responseID: "resp_1"
+            ),
+        ])
+        #expect(hostedToolCallItems.first?.toolCall.approvalRequestID == "approval_123")
+        #expect(hostedToolCallItems.first?.toolCall.name == "search")
+        #expect(hostedToolCallItems.first?.toolCall.arguments == #"{"query":"agents"}"#)
+        #expect(hostedToolCallItems.first?.toolCall.serverLabel == "docs")
+    }
+
+    @Test
+    func streamedRunEmitsToolCalledEventNameForMCPCallFromCompletedResponse() async throws {
+        let hostedCall = HostedToolCall(
+            id: "mcp_call_123",
+            type: "mcp_call",
+            status: "completed",
+            serverLabel: "docs",
+            name: "search",
+            arguments: #"{"query":"agents"}"#,
+            output: "result"
+        )
+        let model = FakeModel()
+        await model.enqueueStreamResponse([
+            .completed(ModelResponse(responseID: "resp_1", outputText: "Done", hostedToolCalls: [hostedCall])),
+        ])
+        let agent = TextAgent<Void>(name: "test", model: model)
+
+        let stream = await Runner().runStreamed(agent, input: "Search docs", context: ())
+        let events = try await collect(stream)
+
+        #expect(runItemNames(in: events) == [.toolCalled, .messageOutputCreated])
+    }
+
+    @Test
     func streamedToolLoopForwardsSameConversationIDOnEveryModelRequest() async throws {
         let model = FakeModel()
         await model.enqueueStreamResponse([
