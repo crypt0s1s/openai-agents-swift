@@ -51,6 +51,49 @@ struct AgentToolTests {
     }
 
     @Test
+    func fileSearchToolStoresFiltersAndRankingOptions() {
+        let filters = FileSearchFilter.compound(FileSearchCompoundFilter(
+            type: .and,
+            filters: [
+                .comparison(FileSearchComparisonFilter(
+                    type: .eq,
+                    key: "topic",
+                    value: .string("swift")
+                )),
+                .comparison(FileSearchComparisonFilter(
+                    type: .gte,
+                    key: "rank",
+                    value: .integer(10)
+                )),
+            ]
+        ))
+        let rankingOptions = FileSearchRankingOptions(
+            ranker: .default2024_11_15,
+            scoreThreshold: 0.42,
+            hybridSearch: FileSearchHybridSearch(
+                embeddingWeight: 0.7,
+                textWeight: 0.3
+            )
+        )
+
+        let tool = FileSearchTool(
+            vectorStoreIDs: ["vs_123"],
+            filters: filters,
+            maxNumResults: 12,
+            rankingOptions: rankingOptions,
+            includeSearchResults: true
+        )
+
+        #expect(tool.vectorStoreIDs == ["vs_123"])
+        #expect(tool.filters == filters)
+        #expect(tool.maxNumResults == 12)
+        #expect(tool.rankingOptions == rankingOptions)
+        #expect(tool.rankingOptions?.hybridSearch?.embeddingWeight == 0.7)
+        #expect(tool.rankingOptions?.hybridSearch?.textWeight == 0.3)
+        #expect(tool.includeSearchResults)
+    }
+
+    @Test
     func webSearchToolDefaultsAndStoresProperties() {
         let defaults = WebSearchTool()
         #expect(defaults.searchContextSize == .medium)

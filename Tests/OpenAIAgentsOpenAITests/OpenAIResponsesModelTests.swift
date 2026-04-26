@@ -333,6 +333,75 @@ struct OpenAIResponsesModelTests {
     }
 
     @Test
+    func requestEncodesFileSearchFiltersRankingOptionsAndInclude() async throws {
+        let transport = FakeOpenAITransport()
+        transport.enqueueResponse(successResponse(outputText: "Hello"))
+        let client = OpenAIClient(apiKey: "test-key", transport: transport)
+        let model = OpenAIResponsesModel(client: client, model: "gpt-4.1-mini")
+
+        _ = try await model.getResponse(ModelRequest(
+            input: .text("Hello"),
+            tools: [
+                .fileSearch(FileSearchTool(
+                    vectorStoreIDs: ["vs_123"],
+                    filters: .compound(FileSearchCompoundFilter(
+                        type: .and,
+                        filters: [
+                            .comparison(FileSearchComparisonFilter(
+                                type: .eq,
+                                key: "topic",
+                                value: .string("swift")
+                            )),
+                            .comparison(FileSearchComparisonFilter(
+                                type: .gte,
+                                key: "rank",
+                                value: .integer(10)
+                            )),
+                        ]
+                    )),
+                    maxNumResults: 12,
+                    rankingOptions: FileSearchRankingOptions(
+                        ranker: .default2024_11_15,
+                        scoreThreshold: 0.42,
+                        hybridSearch: FileSearchHybridSearch(
+                            embeddingWeight: 0.7,
+                            textWeight: 0.3
+                        )
+                    ),
+                    includeSearchResults: true
+                )),
+            ],
+            include: [.fileSearchResults]
+        ))
+
+        let body = try requestObject(from: try #require(transport.requests.first))
+        let tools = try #require(body["tools"] as? [[String: Any]])
+        let tool = try #require(tools.first)
+        #expect(tool["type"] as? String == "file_search")
+        #expect(tool["vector_store_ids"] as? [String] == ["vs_123"])
+        #expect(tool["max_num_results"] as? Int == 12)
+        #expect(body["include"] as? [String] == ["file_search_call.results"])
+
+        let filters = try #require(tool["filters"] as? [String: Any])
+        #expect(filters["type"] as? String == "and")
+        let nestedFilters = try #require(filters["filters"] as? [[String: Any]])
+        #expect(nestedFilters.count == 2)
+        #expect(nestedFilters[0]["type"] as? String == "eq")
+        #expect(nestedFilters[0]["key"] as? String == "topic")
+        #expect(nestedFilters[0]["value"] as? String == "swift")
+        #expect(nestedFilters[1]["type"] as? String == "gte")
+        #expect(nestedFilters[1]["key"] as? String == "rank")
+        #expect(nestedFilters[1]["value"] as? Int == 10)
+
+        let rankingOptions = try #require(tool["ranking_options"] as? [String: Any])
+        #expect(rankingOptions["ranker"] as? String == "default-2024-11-15")
+        #expect(rankingOptions["score_threshold"] as? Double == 0.42)
+        let hybridSearch = try #require(rankingOptions["hybrid_search"] as? [String: Any])
+        #expect(hybridSearch["embedding_weight"] as? Double == 0.7)
+        #expect(hybridSearch["text_weight"] as? Double == 0.3)
+    }
+
+    @Test
     func requestEncodesMinimalWebSearchTool() async throws {
         let transport = FakeOpenAITransport()
         transport.enqueueResponse(successResponse(outputText: "Hello"))

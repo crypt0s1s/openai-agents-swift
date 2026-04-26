@@ -52,18 +52,107 @@ public enum MCPRequireApproval: Sendable, Equatable {
 
 public struct FileSearchTool: Sendable, Equatable {
     public let vectorStoreIDs: [String]
+    public let filters: FileSearchFilter?
     public let maxNumResults: Int?
+    public let rankingOptions: FileSearchRankingOptions?
     public let includeSearchResults: Bool
 
     public init(
         vectorStoreIDs: [String],
+        filters: FileSearchFilter? = nil,
         maxNumResults: Int? = nil,
+        rankingOptions: FileSearchRankingOptions? = nil,
         includeSearchResults: Bool = false
     ) {
         self.vectorStoreIDs = vectorStoreIDs
+        self.filters = filters
         self.maxNumResults = maxNumResults
+        self.rankingOptions = rankingOptions
         self.includeSearchResults = includeSearchResults
     }
+}
+
+public enum FileSearchFilter: Sendable, Equatable {
+    case comparison(FileSearchComparisonFilter)
+    case compound(FileSearchCompoundFilter)
+}
+
+public struct FileSearchComparisonFilter: Sendable, Equatable {
+    public let type: FileSearchComparisonFilterType
+    public let key: String
+    public let value: JSONValue
+
+    public init(type: FileSearchComparisonFilterType, key: String, value: JSONValue) {
+        self.type = type
+        self.key = key
+        self.value = value
+    }
+}
+
+public struct FileSearchCompoundFilter: Sendable, Equatable {
+    public let type: FileSearchCompoundFilterType
+    public let filters: [FileSearchFilter]
+
+    public init(type: FileSearchCompoundFilterType, filters: [FileSearchFilter]) {
+        self.type = type
+        self.filters = filters
+    }
+}
+
+public struct FileSearchComparisonFilterType: RawRepresentable, Codable, Sendable, Equatable, Hashable, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let eq = Self(rawValue: "eq")
+    public static let ne = Self(rawValue: "ne")
+    public static let gt = Self(rawValue: "gt")
+    public static let gte = Self(rawValue: "gte")
+    public static let lt = Self(rawValue: "lt")
+    public static let lte = Self(rawValue: "lte")
+    public static let `in` = Self(rawValue: "in")
+    public static let nin = Self(rawValue: "nin")
+}
+
+public struct FileSearchCompoundFilterType: RawRepresentable, Codable, Sendable, Equatable, Hashable, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let and = Self(rawValue: "and")
+    public static let or = Self(rawValue: "or")
+}
+
+public struct FileSearchRankingOptions: Sendable, Equatable {
+    public let ranker: FileSearchRanker?
+    public let scoreThreshold: Double?
+    public let hybridSearch: FileSearchHybridSearch?
+
+    public init(
+        ranker: FileSearchRanker? = nil,
+        scoreThreshold: Double? = nil,
+        hybridSearch: FileSearchHybridSearch? = nil
+    ) {
+        self.ranker = ranker
+        self.scoreThreshold = scoreThreshold
+        self.hybridSearch = hybridSearch
+    }
+}
+
+public struct FileSearchHybridSearch: Sendable, Equatable {
+    public let embeddingWeight: Double
+    public let textWeight: Double
+
+    public init(embeddingWeight: Double, textWeight: Double) {
+        self.embeddingWeight = embeddingWeight
+        self.textWeight = textWeight
+    }
+}
+
+public struct FileSearchRanker: RawRepresentable, Codable, Sendable, Equatable, Hashable, ExpressibleByStringLiteral {
+    public let rawValue: String
+    public init(rawValue: String) { self.rawValue = rawValue }
+    public init(stringLiteral value: String) { rawValue = value }
+    public static let auto = Self(rawValue: "auto")
+    public static let default2024_11_15 = Self(rawValue: "default-2024-11-15")
 }
 
 public struct WebSearchTool: Sendable, Equatable {

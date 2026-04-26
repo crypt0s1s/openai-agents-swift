@@ -174,7 +174,9 @@ public struct OpenAIResponsesModel: Model {
         case let .fileSearch(tool):
             .fileSearch(OpenAIResponseFileSearchTool(
                 vectorStoreIDs: tool.vectorStoreIDs,
-                maxNumResults: tool.maxNumResults.map(Int64.init)
+                filters: tool.filters.map(openAIFileSearchFilter),
+                maxNumResults: tool.maxNumResults.map(Int64.init),
+                rankingOptions: tool.rankingOptions.map(openAIFileSearchRankingOptions)
             ))
         case let .webSearch(tool):
             .webSearch(OpenAIResponseWebSearchTool(
@@ -351,6 +353,35 @@ public struct OpenAIResponsesModel: Model {
         case let .object(value):
             .object(value.mapValues(openAIJSONValue))
         }
+    }
+
+    private func openAIFileSearchFilter(from filter: FileSearchFilter) -> OpenAIFileSearchFilter {
+        switch filter {
+        case let .comparison(filter):
+            .comparison(OpenAIFileSearchComparisonFilter(
+                type: OpenAIVectorStoreSearchComparisonFilterType(rawValue: filter.type.rawValue),
+                key: filter.key,
+                value: openAIJSONValue(from: filter.value)
+            ))
+        case let .compound(filter):
+            .compound(OpenAIFileSearchCompoundFilter(
+                type: OpenAIVectorStoreSearchCompoundFilterType(rawValue: filter.type.rawValue),
+                filters: filter.filters.map(openAIFileSearchFilter)
+            ))
+        }
+    }
+
+    private func openAIFileSearchRankingOptions(from options: FileSearchRankingOptions) -> OpenAIResponseFileSearchRankingOptions {
+        OpenAIResponseFileSearchRankingOptions(
+            ranker: options.ranker.map { OpenAIResponseFileSearchRanker(rawValue: $0.rawValue) },
+            scoreThreshold: options.scoreThreshold,
+            hybridSearch: options.hybridSearch.map {
+                OpenAIResponseFileSearchHybridSearch(
+                    embeddingWeight: $0.embeddingWeight,
+                    textWeight: $0.textWeight
+                )
+            }
+        )
     }
 
     private func functionCalls(from response: OpenAIResponse) -> [FunctionCall] {
