@@ -6,6 +6,13 @@ This package ports the core OpenAI Agents SDK concepts to Swift using
 `async/await`, `AsyncSequence`, `Sendable`, and strongly typed public APIs where
 practical. It is experimental and not an official OpenAI SDK.
 
+## Status and Disclaimer
+
+This package was built quickly to explore a Swift-native implementation that
+matches OpenAI Agents SDK functionality closely enough for experimentation. It
+has not been hardened for production use, and no functionality, compatibility,
+or API stability is guaranteed. Use it at your own risk.
+
 ## Features
 
 - Agents with instructions, tools, handoffs, guardrails, sessions, and lifecycle hooks
