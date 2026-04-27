@@ -29,7 +29,7 @@ let package = Package(
         ),
     ],
     dependencies: [
-        .package(path: "../openai-swift"),
+        .package(url: "https://github.com/crypt0s1s/openai-swift.git", branch: "main"),
     ],
     targets: [
         .target(
